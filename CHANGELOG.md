@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.2 · 2026-11-30
+- Player: Cast and picture format are now icon buttons
+- Swipes left and right that start at the screen edge are left to your phone's Back gesture
+
 ## 4.1 · 2026-11-30
 - Smoother, leaner app: shared building blocks for settings, text size, caches and updates
 - Text size buttons look and work the same in setup and Settings

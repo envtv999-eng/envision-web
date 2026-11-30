@@ -1070,6 +1070,7 @@ player.build = function () {
     player.drawControls();
   });
   let y0 = null, x0 = null, pinch = null, pan = null;
+  const EDGE = 40; // px kept free at the left and right edges for the system Back gesture
   const pinchOn = () => player.format() === "pinch" && player.layout === "single";
   el.addEventListener("touchstart", (e) => {
     if (e.target.closest("#pc button, .pinned")) { y0 = null; return; }
@@ -1100,8 +1101,11 @@ player.build = function () {
     const dy = e.changedTouches[0].clientY - y0, dx = e.changedTouches[0].clientX - x0;
     y0 = null;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 70) return;
+    const sideways = Math.abs(dx) > Math.abs(dy);
+    // Sideways swipes that start at a screen edge belong to the phone's own Back gesture.
+    if (sideways && (x0 < EDGE || x0 > innerWidth - EDGE)) return;
     player.swiped = true; // not a tap: leave the controls as they are
-    if (Math.abs(dy) > Math.abs(dx)) player.key(dy < 0 ? "down" : "up");
+    if (!sideways) player.key(dy < 0 ? "down" : "up");
     else player.key(dx > 0 ? "guide" : "last");
   });
   // Mouse wheel zooms too when Pinch to zoom is chosen; double-click resets it.
@@ -1167,8 +1171,8 @@ player.drawControls = function () {
   const multi = player.layout !== "single";
   pc.innerHTML = `<div class="p-top"><button class="nav-btn" data-k="back" aria-label="Back">‹</button>${logoBox(c.logo, c.name)}
       <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
-      ${castTV.ready || castTV.airplay || castTV.session ? `<button class="p-fmt ${castTV.session ? "on" : ""}" data-k="cast" aria-label="Cast to TV">📺 ${castTV.session ? "Casting" : "Cast"}</button>` : ""}
-      <button class="p-fmt" data-k="format" aria-label="Picture format">▣ ${esc(FORMATS[player.format()].name)}</button>
+      ${castTV.ready || castTV.airplay || castTV.session ? `<button class="icon-btn ${castTV.session ? "on" : ""}" data-k="cast" aria-label="${castTV.session ? "Casting: tap to stop" : "Cast to TV"}" title="${castTV.session ? "Casting" : "Cast to TV"}">📺</button>` : ""}
+      <button class="icon-btn" data-k="format" aria-label="Picture format: ${esc(FORMATS[player.format()].name)}" title="Picture format: ${esc(FORMATS[player.format()].name)}">▣</button>
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
     <div class="p-bottom"><div class="p-bar"><i style="width:${pct(nn.now)}%"></i></div>
