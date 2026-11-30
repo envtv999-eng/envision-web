@@ -1495,7 +1495,7 @@ async function oddsApi(g) {
   const sport = ODDS_API_SPORT[g.lg];
   if (!sport || oddsApi.off) return null;
   let c = oddsApiLeague.get(sport);
-  if (!c || now() - c.at > 300e3) {
+  if (!c || now() - c.at > 1800e3) {
     const r = await fetch(`${RELAY}/odds?sport=${sport}`);
     const games = r.ok ? await r.json().catch(() => null) : [];
     if (r.status === 404 || games === null) { oddsApi.off = true; return null; } // not set up in the relay
