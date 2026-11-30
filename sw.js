@@ -1,6 +1,6 @@
 // Keeps the app's own files on the device so it opens fast and installs as an app.
 // Channels, the guide and video always come live from the network.
-const CACHE = "envision-1.0";
+const CACHE = "envision-1.0.1";
 const FILES = [
   "./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest",
   "icon-192.png", "icon-512.png", "favicon.png", "logo_square.png", "header_logo.png",
