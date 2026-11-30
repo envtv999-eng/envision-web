@@ -25,7 +25,7 @@ function toast(msg) {
   t.textContent = msg;
   t.classList.add("show");
   clearTimeout(toast.t);
-  toast.t = setTimeout(() => t.classList.remove("show"), 2600);
+  toast.t = setTimeout(() => t.classList.remove("show"), msg.length > 40 ? 4500 : 2600);
 }
 function b64(s) {
   if (!s) return "";
@@ -49,6 +49,7 @@ const S = {
   byCat: new Map(),         // category id → channels
   all: null,                // every channel (loaded when needed)
   favs: ls.get("favs", []), // channel objects
+  hidden: ls.get("hiddenGroups", []), // group ids the user hid
   recents: ls.get("recents", []),
   size: ls.get("size", "normal"),
   sportsOn: ls.get("sportsOn", true),
@@ -246,9 +247,111 @@ async function signIn() {
   await loadCategories();
   render();
   if (S.pinned) pinned.start();
-  if (!ls.get("sportsAsked", false)) { ls.set("sportsAsked", true); askSports(); }
-  else if (S.sportsOn && S.sportsMode) push({ type: "sports", tab: "now" });
+  if (!ls.get("setup2", false)) firstLaunch();
+  else {
+    if (S.sportsOn && S.sportsMode) push({ type: "sports", tab: "now" });
+    rotateHint();
+  }
   loadHls(); // ready before the first channel
+}
+
+// ------------------------------------------------------------------ first launch: full screen, install, Sports mode
+const isTouch = matchMedia("(pointer: coarse)").matches;
+const isStandalone = () => matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || navigator.standalone === true;
+const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+let installPrompt = null;
+addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); installPrompt = e; });
+
+function ask(html, buttons) {
+  return new Promise((resolve) => {
+    const d = dialog(html, buttons.map(([t, primary], i) => [t, () => resolve(i), primary]));
+    d.classList.add("setup");
+    d.addEventListener("click", (e) => { if (e.target === d) resolve(-1); });
+    d.addEventListener("dismiss", () => resolve(-1));
+    setTimeout(() => d.querySelector(".btn.primary")?.focus(), 0);
+  });
+}
+function goFullscreen() {
+  const el = document.documentElement;
+  if (document.fullscreenElement || !el.requestFullscreen) return;
+  el.requestFullscreen({ navigationUI: "hide" }).catch(() => {});
+}
+// "Full screen every time": browsers only allow it after a tap or key press, so the first one does it.
+if (ls.get("fullscreen", false)) {
+  const once = () => { goFullscreen(); removeEventListener("pointerup", once, true); removeEventListener("keyup", once, true); };
+  addEventListener("pointerup", once, true);
+  addEventListener("keyup", once, true);
+}
+let rotateShown = false;
+function rotateHint() {
+  if (rotateShown || !isTouch || home.guideMode()) return;
+  rotateShown = true;
+  setTimeout(() => toast("📱 Turn your phone sideways for the full guide"), 700);
+}
+async function firstLaunch() {
+  // 1. Full screen
+  if (document.documentElement.requestFullscreen && !isIOS) {
+    const fs = await ask(`<h3>Full screen?</h3><div class="dim">Open Envision in full screen every time this site opens.</div>`, [["No", false], ["Yes, full screen", true]]);
+    ls.set("fullscreen", fs === 1);
+    if (fs === 1) goFullscreen();
+  }
+  // 2. Install as an app / add to the home screen
+  if (!isStandalone()) {
+    if (!installPrompt) await sleep(800);
+    if (installPrompt) {
+      const inst = await ask(`<h3>Install Envision?</h3><div class="dim">Add it to your ${isTouch ? "home screen" : "computer"} so it opens like an app, without the browser bars.</div>`, [["Not now", false], ["Install", true]]);
+      if (inst === 1) { installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; }
+    } else {
+      const how = isIOS ? "Tap <b>Share</b> <span style=\"font-size:1.1em\">⬆︎</span>, then <b>Add to Home Screen</b>."
+        : isTouch ? "Open the browser menu <b>⋮</b>, then <b>Add to Home screen</b> or <b>Install app</b>."
+        : "Use the <b>install icon</b> at the right end of the address bar, or the browser menu → <b>Install Envision</b>.";
+      await ask(`<h3>Add Envision to your ${isTouch ? "home screen" : "computer"}?</h3><div class="dim">${how} It then opens like an app.</div>`, [["OK", true]]);
+    }
+  }
+  // 3. Which groups to show
+  if (S.cats.length > 1) await new Promise((r) => pickGroups(r, true));
+  // 4. Sports mode
+  const sm = await ask(`<h3>Sports mode?</h3><div class="dim">Opens on live games, keeps scores up to date and the score of the game you're watching on screen. You pick the sports next.</div>`, [["No thanks", false], ["Yes, Sports mode", true]]);
+  ls.set("setup2", true);
+  ls.set("sportsAsked", true);
+  if (sm === 1) {
+    S.sportsOn = true; ls.set("sportsOn", true);
+    S.sportsMode = true; ls.set("sportsMode", true);
+    return askSports(() => push({ type: "sports", tab: "now" }));
+  }
+  S.sportsMode = false; ls.set("sportsMode", false);
+  render();
+  rotateHint();
+}
+
+// Show or hide groups. Hidden groups leave the group list and the guide; search still finds their channels.
+function pickGroups(onDone, first) {
+  const cats = S.cats.filter((c) => !isAdultCat(c) || S.adultPin);
+  const body = () => `<div class="list">${cats.map((c, i) => {
+    const on = !S.hidden.includes(c.category_id);
+    return `<div class="row ${on ? "" : "off"}" data-s="g:${i}"><div class="badge">${on ? "✓" : ""}</div><div class="grow"><div class="title">${esc(c.category_name)}</div></div><span class="small ${on ? "accent" : "dim"}">${on ? "Shown" : "Hidden"}</span></div>`;
+  }).join("")}</div>`;
+  const d = sheet(`<h3>${first ? "Which groups do you want?" : "Groups"}</h3><div class="dim small" style="margin-bottom:.6rem">Tap a group to show or hide it. You can change this later in Settings → Guide.</div>
+    <div class="choices" style="margin-bottom:.6rem"><button class="chip" data-s="all">Show all</button><button class="chip" data-s="none">Hide all</button></div>
+    <div id="pg">${body()}</div>
+    <div class="game-btns sticky-btns"><button class="btn primary" data-s="done">Done</button></div>`,
+  (k, close) => {
+    if (k === "done") { close(); finish(); return; }
+    if (k === "all") S.hidden = [];
+    if (k === "none") S.hidden = cats.map((c) => c.category_id);
+    if (k.startsWith("g:")) {
+      const id = cats[+k.slice(2)].category_id;
+      S.hidden = S.hidden.includes(id) ? S.hidden.filter((x) => x !== id) : [...S.hidden, id];
+    }
+    ls.set("hiddenGroups", S.hidden);
+    d.querySelector("#pg").innerHTML = body();
+    d.querySelector(`[data-s="${k}"]`)?.focus();
+  });
+  let done = false;
+  const finish = () => { if (done) return; done = true; if (S.hidden.includes(S.lastGroup)) { S.lastGroup = null; ls.del("lastGroup"); guide.cat = null; } render(); onDone?.(); };
+  d.addEventListener("dismiss", finish);
+  d.addEventListener("click", (e) => { if (e.target === d) finish(); });
+  setTimeout(() => usingKeys && d.querySelector(".row")?.focus(), 0);
 }
 
 // ------------------------------------------------------------------ home: groups (upright) or the guide (sideways / wide)
@@ -270,6 +373,7 @@ function groupRows() {
   rows.push({ id: REC, name: "Recents", icon: "🕘", meta: "Channels you watched last" });
   for (const c of S.cats) {
     if (isAdultCat(c) && !S.adultPin) continue;
+    if (S.hidden.includes(c.category_id)) continue;
     rows.push({ id: c.category_id, name: c.category_name, icon: (c.category_name.trim()[0] || "•").toUpperCase(), adult: isAdultCat(c) });
   }
   return rows;
@@ -289,11 +393,23 @@ function renderGroups() {
     <button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>
   <div class="page">
     <div class="hint-card" data-a="guide"><span style="font-size:1.4rem">📱</span><div class="grow"><b>Turn your phone sideways for the full guide</b><div class="small dim">Or tap here</div></div><span class="chev">›</span></div>
-    <div class="list">${groupRows().map((g) => `
+    ${S.sportsOn && S.sportsMode ? `<div class="sec-head" data-g="${SPORTS}" tabindex="0"><span class="section-label" style="margin:0">🏆 Sports</span><span class="small dim" id="gs-sub"></span><span class="grow"></span><span class="accent small">See all ›</span></div>
+    <div class="games strip" id="gsports"><div class="game skel"></div><div class="game skel"></div></div>
+    <div class="section-label">Groups</div>` : ""}
+    <div class="list">${groupRows().filter((g) => !(g.id === SPORTS && S.sportsMode)).map((g) => `
       <div class="row" data-g="${esc(g.id)}"><div class="badge">${esc(g.icon)}</div><div class="grow"><div class="title">${esc(g.name)}${g.adult ? " 🔒" : ""}</div>${g.meta ? `<div class="meta">${esc(g.meta)}</div>` : ""}</div><span class="chev">›</span></div>`).join("")}
     </div>
   </div>`;
-  $app.onclick = (e) => {
+  $app.onclick = async (e) => {
+    const gk = e.target.closest("[data-gk]");
+    if (gk) {
+      const [k, i] = gk.dataset.gk.split(":"); const g = sportsView[+i];
+      if (k === "watch") return watchGame(g);
+      if (k === "feeds") return gameFeeds(g, await feedsFor(g).catch(() => []));
+      if (k === "pin") { pinned.toggle(g); return groupSports(); }
+    }
+    const card = e.target.closest("[data-game]");
+    if (card) return watchGame(sportsView[+card.dataset.game]);
     const g = e.target.closest("[data-g]");
     if (g) return openGroup(g.dataset.g);
     const a = e.target.closest("[data-a]")?.dataset.a;
@@ -302,6 +418,25 @@ function renderGroups() {
     if (a === "guide") { guide.forced = true; guide.render(); }
   };
   pinned.draw();
+  if (S.sportsOn && S.sportsMode) groupSports();
+}
+// Sports mode: live games (or what's next) on top of the groups, kept up to date.
+async function groupSports() {
+  const box = document.getElementById("gsports");
+  if (!box) return;
+  let games = [];
+  try { games = await loadScores(); } catch (e) {}
+  if (!document.getElementById("gsports")) return;
+  const order = { in: 0, pre: 1, post: 2 };
+  const live = games.filter((g) => g.state === "in");
+  const list = (live.length ? live : games.filter((g) => g.state === "pre")).sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || a.start - b.start).slice(0, 12);
+  sportsView = list;
+  document.getElementById("gs-sub").textContent = live.length ? `${live.length} live now` : list.length ? "Coming up" : "";
+  const focused = document.activeElement?.closest?.("#gsports [data-game]")?.dataset.game;
+  box.innerHTML = list.length ? list.map(gameCard).join("") : `<div class="empty" style="padding:1rem">No games right now in your sports.</div>`;
+  if (focused != null) box.querySelector(`[data-game="${focused}"]`)?.focus();
+  clearTimeout(groupSports.t);
+  groupSports.t = setTimeout(() => { scores.at = 0; groupSports(); }, 60e3);
 }
 
 // ------------------------------------------------------------------ channel list
@@ -380,7 +515,7 @@ const guide = {
   list: [],
   cat: null,
   render() {
-    const cat = guide.cat || S.lastGroup || S.cats.find((c) => !isAdultCat(c))?.category_id || FAV;
+    const cat = guide.cat || S.lastGroup || S.cats.find((c) => !isAdultCat(c) && !S.hidden.includes(c.category_id))?.category_id || FAV;
     guide.cat = cat;
     const name = cat === FAV ? "Favourites" : cat === REC ? "Recents" : S.cats.find((c) => c.category_id === cat)?.category_name || "";
     guide.start = Math.floor((now() - 30 * 60e3) / (30 * 60e3)) * 30 * 60e3;
@@ -570,7 +705,7 @@ player.build = function () {
   document.querySelector(".player")?.remove();
   const el = document.createElement("div");
   el.className = "player";
-  el.innerHTML = `<div class="screens"><video class="main audio" playsinline autoplay></video><video class="second hidden" playsinline autoplay muted></video></div>
+  el.innerHTML = `<div class="screens"><div class="scr one"><video class="main audio" playsinline autoplay></video><span class="tag">1</span></div><div class="scr two hidden"><video class="second" playsinline autoplay muted></video><span class="tag">2</span></div></div>
     <div class="spinner" id="spin"></div><div class="p-msg hidden" id="pmsg"></div><div id="pc"></div>`;
   document.body.appendChild(el);
   player.el = el;
@@ -580,7 +715,9 @@ player.build = function () {
     const main = el.querySelector("video.main");
     if (main.muted && player.layout === "single") { main.muted = false; }
     if (e.target.closest("[data-k]")) return player.key(e.target.closest("[data-k]").dataset.k);
-    if (e.target.closest("video.second")) return player.swapAudio();
+    // Multiview: tapping the silent screen gives it the sound (and the channel buttons).
+    const scr = e.target.closest(".scr");
+    if (scr && player.layout !== "single" && !scr.querySelector("video").classList.contains("audio")) return player.setAudio(scr.querySelector("video").classList.contains("second") ? "second" : "main");
     player.controls = !player.controls;
     player.drawControls();
   });
@@ -593,6 +730,7 @@ player.build = function () {
     y0 = null;
   });
   player.layout = "single";
+  player.audio = "main";
   player.drawControls();
   pinned.draw();
   setTimeout(focusFirst, 0);
@@ -618,7 +756,8 @@ player.drawControls = function () {
   const focusedKey = document.activeElement?.dataset?.k;
   if (!pc) return;
   clearTimeout(player.hideT);
-  const c = S.playing;
+  const c = player.audio === "second" && S.second ? S.second : S.playing;
+  player.el?.classList.toggle("ctl", !!player.controls);
   if (!player.controls) { pc.innerHTML = `<button class="nav-btn p-back-only" data-k="back" aria-label="Back">‹</button>`; return; }
   const nn = nowNext(c.id);
   const pct = nn.now ? Math.min(100, (now() - nn.now.start) / (nn.now.end - nn.now.start) * 100) : 0;
@@ -636,11 +775,11 @@ player.drawControls = function () {
         <button class="p-key" data-k="down"><span class="ic">▼</span>Ch −</button>
         <button class="p-key" data-k="settings"><span class="ic">⚙</span>Settings</button>
         ${multi ? `
-        <button class="p-key ${player.layout === "side" ? "on" : ""}" data-k="lay-side">▯▯ Side by side</button>
-        <button class="p-key ${player.layout === "pip" ? "on" : ""}" data-k="lay-pip">▣ Picture-in-picture</button>
-        <button class="p-key ${player.layout === "stack" ? "on" : ""}" data-k="lay-stack">▭ Top & bottom</button>
-        <button class="p-key" data-k="multi">Change screen 2</button>
-        <button class="p-key" data-k="single">✕ Single view</button>` : `<button class="p-key" data-k="multi"><span class="ic">⧉</span>Multiview</button>`}
+        <button class="p-key" data-k="layout"><span class="ic">⧉</span>Layout: ${esc(LAYOUTS[player.layout]?.name || "")}</button>
+        <button class="p-key" data-k="sound"><span class="ic">🔊</span>Sound: screen ${player.audio === "second" ? 2 : 1}</button>
+        <button class="p-key" data-k="swap"><span class="ic">⇄</span>Swap screens</button>
+        <button class="p-key" data-k="multi"><span class="ic">✎</span>Change screen 2</button>
+        <button class="p-key" data-k="single"><span class="ic">✕</span>Single view</button>` : `<button class="p-key" data-k="multi"><span class="ic">⧉</span>Multiview</button>`}
       </div></div>`;
   if (focusedKey) pc.querySelector(`[data-k="${focusedKey}"]`)?.focus();
   player.hideT = setTimeout(() => { player.controls = false; player.drawControls(); player.el?.focus(); }, usingKeys ? 9000 : 6000);
@@ -651,6 +790,15 @@ player.drawControls.keep = () => {
 };
 player.step = function (d) {
   const list = player.list?.length ? player.list : [S.playing];
+  // Multiview: Ch + / Ch − change the screen you're listening to.
+  if (player.audio === "second" && S.second) {
+    const i = list.findIndex((x) => x.id === S.second.id);
+    S.second = list[(i + d + list.length) % list.length];
+    attach(player.el.querySelector("video.second"), S.second);
+    addRecent(S.second);
+    loadEpg(S.second.id).then(() => player.drawControls());
+    return player.drawControls();
+  }
   const i = list.findIndex((x) => x.id === S.playing.id);
   play(list[(i + d + list.length) % list.length], list);
 };
@@ -662,51 +810,96 @@ player.key = function (k) {
     case "up": return player.step(-1);
     case "down": return player.step(1);
     case "last": return S.previous ? play(S.previous, player.list) : toast("No earlier channel yet");
-    case "fav": toggleFav(S.playing); break;
+    case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
     case "full": (document.fullscreenElement ? document.exitFullscreen() : player.el.requestFullscreen?.())?.catch?.(() => {}); break;
     case "guide": back(); setTimeout(() => { if (!home.guideMode()) guide.forced = true; render(); }, 60); return;
     case "recents": back(); setTimeout(() => { guide.cat = REC; if (!home.guideMode()) guide.forced = true; render(); }, 60); return;
     case "settings": back(); setTimeout(() => push({ type: "settings", section: "playback" }), 60); return;
     case "multi": return player.pickSecond();
     case "single": player.closeSecond(); break;
-    default:
-      if (k.startsWith("lay-")) { player.layout = k.slice(4); player.applyLayout(); }
+    case "layout": return player.layoutSheet();
+    case "sound": player.setAudio(player.audio === "second" ? "main" : "second"); return;
+    case "swap": player.swap(); break;
   }
   player.drawControls();
 };
+// Multiview layouts (2 screens). Screen 1 is the big or left one; Swap trades their places.
+const LAYOUTS = {
+  side: { name: "Side by side", art: '<i style="left:4%;top:28%;width:44%;height:44%"></i><i class="b" style="left:52%;top:28%;width:44%;height:44%"></i>' },
+  big: { name: "Big + small", art: '<i style="left:4%;top:12%;width:62%;height:76%"></i><i class="b" style="left:70%;top:32%;width:26%;height:36%"></i>' },
+  pip: { name: "Picture-in-picture", art: '<i style="left:4%;top:10%;width:92%;height:80%"></i><i class="b" style="left:64%;top:16%;width:28%;height:28%"></i>' },
+  stack: { name: "Top & bottom", art: '<i style="left:22%;top:6%;width:56%;height:42%"></i><i class="b" style="left:22%;top:52%;width:56%;height:42%"></i>' },
+};
 player.applyLayout = function () {
-  player.el.classList.remove("side", "pip", "stack");
-  if (player.layout !== "single") player.el.classList.add(player.layout);
-  player.el.querySelector("video.second").classList.toggle("hidden", player.layout === "single");
+  const el = player.el;
+  el.classList.remove("side", "big", "pip", "stack", "c-tl", "c-tr", "c-bl", "c-br", "p-s", "p-m", "p-l");
+  if (player.layout !== "single") el.classList.add(player.layout, "c-" + (ls.get("pipCorner", "tr")), "p-" + (ls.get("pipSize", "m")));
+  el.querySelector("video.second").parentElement.classList.toggle("hidden", player.layout === "single");
+  el.querySelectorAll(".scr").forEach((x) => x.classList.toggle("multi", player.layout !== "single"));
+};
+player.layoutSheet = function () {
+  const corner = ls.get("pipCorner", "tr"), size = ls.get("pipSize", "m");
+  const d = sheet(`<h3>Multiview layout</h3><div class="dim small" style="margin-bottom:.7rem">Pick how the two screens sit. Tap a screen (or use Sound) to hear it.</div>
+    <div class="lay-grid">${Object.entries(LAYOUTS).map(([k, l]) => `<button class="lay ${player.layout === k ? "on" : ""}" data-s="lay:${k}"><span class="art">${l.art}</span>${esc(l.name)}</button>`).join("")}</div>
+    ${player.layout === "pip" ? `<div class="section-label">Small screen</div>
+    <div class="choices">${[["tl", "↖ Top left"], ["tr", "↗ Top right"], ["bl", "↙ Bottom left"], ["br", "↘ Bottom right"]].map(([k, n]) => `<button class="chip ${corner === k ? "on" : ""}" data-s="corner:${k}">${n}</button>`).join("")}</div>
+    <div class="choices">${[["s", "Small"], ["m", "Medium"], ["l", "Large"]].map(([k, n]) => `<button class="chip ${size === k ? "on" : ""}" data-s="size:${k}">${n}</button>`).join("")}</div>` : ""}
+    <div class="game-btns" style="margin-top:1rem"><button class="btn" data-s="swap">⇄ Swap screens</button><button class="btn primary" data-s="done">Done</button></div>`,
+  (k, close) => {
+    const [what, v] = k.split(":");
+    if (what === "lay") { player.layout = v; ls.set("multiLayout", v); }
+    if (what === "corner") ls.set("pipCorner", v);
+    if (what === "size") ls.set("pipSize", v);
+    if (what === "swap") player.swap();
+    player.applyLayout();
+    player.drawControls();
+    close();
+    if (what !== "done") { player.layoutSheet(); setTimeout(() => usingKeys && document.querySelector(`.dim-back [data-s="${k}"]`)?.focus(), 0); }
+  });
+  setTimeout(() => usingKeys && d.querySelector(".lay.on, .lay")?.focus(), 0);
 };
 player.pickSecond = function () {
-  const list = player.list.filter((c) => c.id !== S.playing.id).slice(0, 200);
-  sheet(`<h3>Screen 2</h3><div class="dim small" style="margin-bottom:.6rem">Pick a second channel. Tap a screen to hear it.</div>
-    <div class="list">${list.map((c, i) => `<div class="row" data-s="${i}">${logoBox(c.logo, c.name)}<div class="grow"><div class="title">${esc(c.name)}</div></div></div>`).join("")}</div>`,
+  const list = player.list.filter((c) => c.id !== S.playing.id).slice(0, 300);
+  const d = sheet(`<h3>Screen 2</h3><div class="dim small" style="margin-bottom:.6rem">Pick a second channel from ${esc(player.list.length > 1 ? "this list" : "your channels")}.</div>
+    <div class="list">${list.map((c, i) => `<div class="row" data-s="${i}">${logoBox(c.logo, c.name)}<div class="grow"><div class="title">${esc(c.name)}</div></div></div>`).join("") || '<div class="empty">Open a group first, then Multiview.</div>'}</div>`,
   (k, close) => {
     close();
     const c = list[+k];
     S.second = c;
-    if (player.layout === "single") player.layout = "side";
+    if (player.layout === "single") player.layout = ls.get("multiLayout", "side");
     player.applyLayout();
     attach(player.el.querySelector("video.second"), c);
+    loadEpg(c.id);
     player.drawControls();
   });
+  setTimeout(() => usingKeys && d.querySelector(".row")?.focus(), 0);
 };
 player.closeSecond = function () {
   const v = player.el.querySelector("video.second");
   v._hls?.destroy(); v._hls = null; v.removeAttribute("src"); v.load();
   S.second = null;
   player.layout = "single";
+  const one = player.el.querySelector("video.main").parentElement, two = v.parentElement;
+  one.classList.add("one"); one.classList.remove("two"); two.classList.add("two"); two.classList.remove("one");
   player.applyLayout();
-  const m = player.el.querySelector("video.main");
-  m.muted = false; m.classList.add("audio");
+  player.setAudio("main");
 };
-player.swapAudio = function () {
-  const [a, b] = player.el.querySelectorAll("video");
-  const toSecond = !a.muted;
-  a.muted = toSecond; b.muted = !toSecond;
-  a.classList.toggle("audio", !toSecond); b.classList.toggle("audio", toSecond);
+player.setAudio = function (which) {
+  player.audio = which;
+  player.el.querySelectorAll("video").forEach((v) => {
+    const on = v.classList.contains(which === "second" ? "second" : "main");
+    v.muted = !on;
+    v.classList.toggle("audio", on);
+    v.parentElement.querySelector(".tag").textContent = (v.classList.contains("second") ? "2" : "1") + (on && player.layout !== "single" ? " 🔊" : "");
+  });
+  player.drawControls();
+};
+// Swap: the two screens trade places (no reload, so it's instant).
+player.swap = function () {
+  const [a, b] = player.el.querySelectorAll(".scr");
+  const aOne = a.classList.contains("one");
+  a.classList.toggle("one", !aOne); a.classList.toggle("two", aOne);
+  b.classList.toggle("one", aOne); b.classList.toggle("two", !aOne);
 };
 function stopPlayer() {
   if (!player.el) return;
@@ -790,7 +983,8 @@ function renderSettings(section) {
     <div class="section-label" id="s-guide">Guide</div><div class="card">
       <div class="t" style="font-weight:600">Size</div>
       <div class="choices">${[["normal", "Normal"], ["large", "Large"], ["xl", "Extra large"]].map(([k, n]) => `<button class="chip ${S.size === k ? "on" : ""}" data-size="${k}">${n}</button>`).join("")}</div>
-      <div class="h small dim">Everything gets bigger: words, buttons, ‹ Back, ☰ and the guide's rows.</div></div>
+      <div class="h small dim">Everything gets bigger: words, buttons, ‹ Back, ☰ and the guide's rows.</div>
+      <div class="set-row" style="margin-top:.8rem"><div class="grow"><div class="t">Groups</div><div class="h">${S.hidden.length ? `${S.cats.length - S.hidden.length} of ${S.cats.length} shown` : "All shown"}</div></div><button class="btn small-btn" data-set="groups">Choose</button></div></div>
     <div class="section-label" id="s-adult">Adult content</div><div class="card">
       <div class="set-row"><div class="grow"><div class="t">Adult groups</div><div class="h">${S.adultPin ? "Shown with 🔒. Opening one asks for your PIN." : "Hidden. Set a PIN to show them, locked."}</div></div>
       <button class="btn small-btn" data-set="pin">${S.adultPin ? "Remove PIN" : "Set a PIN"}</button></div></div>
@@ -819,6 +1013,7 @@ function renderSettings(section) {
     if (k === "order") return window.open(CFG.RENEW_URL, "_blank", "noopener");
     if (k === "discord") return window.open(CFG.DISCORD_URL, "_blank", "noopener");
     if (k === "leagues") return push({ type: "sports", tab: "pick" });
+    if (k === "groups") return pickGroups(() => renderSettings("guide"));
     if (k === "mode") { setSportsMode(!S.sportsMode); return renderSettings("general"); }
     const bf = e.target.closest("[data-buf]");
     if (bf) { S.buffer = bf.dataset.buf; ls.set("buffer", S.buffer); return renderSettings("playback"); }
@@ -991,15 +1186,19 @@ function toggleLeague(id) {
   scores.at = 0;
 }
 // First launch: pick sports (no teams), or skip, or turn Sports off.
-function askSports() {
+function askSports(onDone) {
   const d = sheet(`<h3>Your sports</h3><div class="dim small" style="margin-bottom:.8rem">Pick the sports you want scores and live games for. Change them any time in Sports.</div>
     <div id="lp">${leaguePickerHtml()}</div>
-    <div class="game-btns" style="margin-top:1rem"><button class="btn" data-s="off">Turn off Sports</button><button class="btn" data-s="skip">Skip</button><button class="btn primary" data-s="done">Done</button></div>`,
+    <div class="game-btns" style="margin-top:1rem"><button class="btn primary" data-s="done">Done</button></div>`,
   (k, close) => {
-    if (k === "off") { S.sportsOn = false; ls.set("sportsOn", false); close(); return render(); }
     close();
     render();
+    if (onDone) onDone();
   });
+  setTimeout(() => usingKeys && d.querySelector("[data-lg]")?.focus(), 0);
+  const quit = () => { render(); if (onDone) onDone(); };
+  d.addEventListener("dismiss", quit);
+  d.addEventListener("click", (e) => { if (e.target === d && onDone) onDone(); });
   d.addEventListener("click", (e) => {
     const b = e.target.closest("[data-lg]");
     if (!b) return;
@@ -1215,7 +1414,7 @@ document.addEventListener("keydown", (e) => {
   if (isBack) {
     const modal = [...document.querySelectorAll(".dim-back")].pop();
     e.preventDefault();
-    if (modal) { modal.remove(); return; }
+    if (modal) { modal.remove(); modal.dispatchEvent(new Event("dismiss")); return; }
     if (document.querySelector(".drawer")) { home.drawer = false; guide.render(); return focusFirst(); }
     if (!S.stack.length && document.querySelector(".guide")) { home.drawer = true; guide.render(); return focusFirst(); }
     return back();
