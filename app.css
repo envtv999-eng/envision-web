@@ -273,3 +273,4 @@ button.team { font: inherit; color: inherit; width: 100%; }
 .drawer .tools .spacer { flex: 1; }
 .app-card { cursor: pointer; }
 .kv .grow { flex: 1; }
+.sheet { scroll-padding: 1rem 0 5.5rem; }

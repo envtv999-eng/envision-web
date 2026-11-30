@@ -321,6 +321,7 @@ async function firstLaunch() {
   ls.set("sportsAsked", true);
   if (sm === 1) {
     S.sportsOn = true; ls.set("sportsOn", true);
+    S.leagues = []; ls.set("leagues", []); scores.at = 0; // start with none: pick the ones you want
     return askSports(() => push({ type: "sports", tab: "now" }));
   }
   S.sportsOn = false; ls.set("sportsOn", false);
@@ -333,7 +334,7 @@ function pickGroups(onDone, first) {
   const cats = S.cats.filter((c) => !isAdultCat(c) || S.adultPin);
   const body = () => `<div class="list">${cats.map((c, i) => {
     const on = !S.hidden.includes(c.category_id);
-    return `<div class="row ${on ? "" : "off"}" data-s="g:${i}"><div class="badge">${on ? "✓" : ""}</div><div class="grow"><div class="title">${esc(c.category_name)}</div></div><span class="small ${on ? "accent" : "dim"}">${on ? "Shown" : "Hidden"}</span></div>`;
+    return `<div class="row ${on ? "" : "off"}" tabindex="0" data-s="g:${i}"><div class="badge">${on ? "✓" : ""}</div><div class="grow"><div class="title">${esc(c.category_name)}</div></div><span class="small ${on ? "accent" : "dim"}">${on ? "Shown" : "Hidden"}</span></div>`;
   }).join("")}</div>`;
   const d = sheet(`<h3>${first ? "Which groups do you want?" : "Groups"}</h3><div class="dim small" style="margin-bottom:.6rem">Tap a group to show or hide it. You can change this later in Settings → Guide.</div>
     <div class="choices" style="margin-bottom:.6rem"><button class="chip" data-s="all">Show all</button><button class="chip" data-s="none">Hide all</button></div>
@@ -348,8 +349,10 @@ function pickGroups(onDone, first) {
       S.hidden = S.hidden.includes(id) ? S.hidden.filter((x) => x !== id) : [...S.hidden, id];
     }
     ls.set("hiddenGroups", S.hidden);
+    const sh = d.querySelector(".sheet"), top = sh.scrollTop;
     d.querySelector("#pg").innerHTML = body();
-    d.querySelector(`[data-s="${k}"]`)?.focus();
+    sh.scrollTop = top; // stay where you were in the list
+    d.querySelector(`[data-s="${k}"]`)?.focus({ preventScroll: true });
   });
   let done = false;
   const finish = () => { if (done) return; done = true; if (S.hidden.includes(S.lastGroup)) { S.lastGroup = null; ls.del("lastGroup"); guide.cat = null; } render(); onDone?.(); };
@@ -1347,12 +1350,13 @@ function toggleLeague(id) {
 }
 // First launch: pick sports (no teams), or skip, or turn Sports off.
 function askSports(onDone) {
-  const d = sheet(`<h3>Your sports</h3><div class="dim small" style="margin-bottom:.8rem">Pick the sports you want scores and live games for. Change them any time in Sports.</div>
+  const d = sheet(`<h3>Your sports</h3><div class="dim small" style="margin-bottom:.8rem">Tap the sports you want scores and live games for. Change them any time in Sports.</div>
     <div id="lp">${leaguePickerHtml()}</div>
     <div class="game-btns" style="margin-top:1rem"><button class="btn primary" data-s="done">Done</button></div>`,
   (k, close) => {
     close();
     render();
+    if (S.leagues && !S.leagues.length) toast("No sports picked yet. Add them any time in Sports → ✎ Your sports.");
     if (onDone) onDone();
   });
   setTimeout(() => usingKeys && d.querySelector("[data-lg]")?.focus(), 0);
