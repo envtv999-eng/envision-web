@@ -54,7 +54,7 @@ const S = {
   favs: ls.get("favs", []), // channel objects
   hidden: ls.get("hiddenGroups", []), // group ids the user hid
   recents: ls.get("recents", []),
-  size: ls.get("size", "normal"),
+  size: { normal: 100, large: 120, xl: 125 }[ls.get("size", 100)] ?? ls.get("size", 100), // text size, %
   sportsOn: ls.get("sportsOn", true), // Sports mode: live games first, sports above the groups, pinnable scores
   adultPin: ls.get("adultPin", ""),
   adultOpen: false,
@@ -77,8 +77,12 @@ function openCat(id, then) {
   return cat && isAdultCat(cat) && !S.adultOpen ? askPin(go) : go();
 }
 
+// Text size: 90–125 %. Everything sized in rem follows (lists, guide, player, settings, buttons);
+// the Order now and Discord pictures are sized in px, so they stay the same.
+const SIZE_MIN = 90, SIZE_MAX = 125;
 function applySize() {
-  document.documentElement.className = S.size === "large" ? "size-large" : S.size === "xl" ? "size-xl" : "";
+  S.size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(+S.size / 5) * 5 || 100));
+  document.documentElement.style.fontSize = (16 * S.size / 100) + "px";
 }
 applySize();
 
@@ -452,6 +456,7 @@ async function groupSports() {
   document.getElementById("gs-sub").textContent = live.length ? `${live.length} live now` : list.length ? "Coming up" : "";
   const focused = document.activeElement?.closest?.("#gsports [data-game]")?.dataset.game;
   box.innerHTML = list.length ? list.map(gameCard).join("") : `<div class="empty" style="padding:1rem">No games right now in your sports.</div>`;
+  fillOdds(box);
   if (focused != null) box.querySelector(`[data-game="${focused}"]`)?.focus();
   clearTimeout(groupSports.t);
   groupSports.t = setTimeout(() => { scores.at = 0; groupSports(); }, 60e3);
@@ -1231,9 +1236,9 @@ function renderSettings(section) {
       <img class="banner" src="order_now.png" alt="Order now: renew your subscription" data-set="order" style="margin:.7rem 0">
       <button class="btn small-btn" data-set="signout">Sign out</button></div>
     <div class="section-label" id="s-guide">Guide</div><div class="card">
-      <div class="t" style="font-weight:600">Size</div>
-      <div class="choices">${[["normal", "Normal"], ["large", "Large"], ["xl", "Extra large"]].map(([k, n]) => `<button class="chip ${S.size === k ? "on" : ""}" data-size="${k}">${n}</button>`).join("")}</div>
-      <div class="h small dim">Everything gets bigger: words, buttons, ‹ Back, ☰ and the guide's rows.</div>
+      <div class="set-row"><div class="grow"><div class="t">Text size</div><div class="h">Words, buttons, the guide and Settings. 100% is normal.</div></div>
+        <div class="stepper"><button class="btn small-btn" data-size="-5" aria-label="Smaller" ${S.size <= SIZE_MIN ? "disabled" : ""}>A−</button><b id="sizeVal">${S.size}%</b><button class="btn small-btn" data-size="5" aria-label="Bigger" ${S.size >= SIZE_MAX ? "disabled" : ""}>A+</button></div></div>
+      ${S.size !== 100 ? `<button class="chip" data-size="reset">Back to 100%</button>` : ""}
       <div class="set-row" style="margin-top:.8rem"><div class="grow"><div class="t">Groups</div><div class="h">${S.hidden.length ? `${S.cats.length - S.hidden.length} of ${S.cats.length} shown` : "All shown"}</div></div><button class="btn small-btn" data-set="groups">Choose</button></div></div>
     <div class="section-label" id="s-adult">Adult content</div><div class="card">
       <div class="set-row"><div class="grow"><div class="t">Adult groups</div><div class="h">${S.adultPin ? "Shown with 🔒. Opening one asks for your PIN." : "Hidden. Set a PIN to show them, locked."}</div></div>
@@ -1258,7 +1263,13 @@ function renderSettings(section) {
     const j = e.target.closest("[data-jump]");
     if (j) return document.getElementById("s-" + j.dataset.jump)?.scrollIntoView({ behavior: "smooth" });
     const sz = e.target.closest("[data-size]");
-    if (sz) { S.size = sz.dataset.size; ls.set("size", S.size); applySize(); return renderSettings("guide"); }
+    if (sz) {
+      S.size = sz.dataset.size === "reset" ? 100 : S.size + +sz.dataset.size;
+      applySize(); ls.set("size", S.size);
+      const focus = sz.dataset.size;
+      renderSettings("guide");
+      return document.querySelector(`[data-size="${focus}"]:not([disabled])`)?.focus({ preventScroll: true });
+    }
     const k = e.target.closest("[data-set]")?.dataset.set;
     if (k === "sports") { S.sportsOn = !S.sportsOn; ls.set("sportsOn", S.sportsOn); if (!S.sportsOn) pinned.stop(); return renderSettings("general"); }
     if (k === "order") return window.open(CFG.RENEW_URL, "_blank", "noopener");
@@ -1455,6 +1466,66 @@ function gameFeeds(g, feeds) {
   });
 }
 // ------------------------------------------------------------------ game details: score by period, odds, stats, standings
+// The short odds line on a game card. ESPN's game list has it for some games; the rest are filled in
+// as the cards come into view: ESPN's per-game odds first (DraftKings), then The Odds API (if set up).
+const oddsLine = (g) => (g.odds?.line ? `${g.odds.live ? '<span class="pill">LIVE</span>' : ""}${esc(bookName(g.odds.book))}: ${esc(g.odds.line)}${g.odds.ou !== "" && g.odds.ou != null ? ` · O/U ${esc(g.odds.ou)}` : ""}` : "");
+const oddsCache = new Map(); // game id → { at, odds }
+async function cardOdds(g) {
+  const c = oddsCache.get(g.id);
+  if (c && now() - c.at < (g.state === "in" ? 60e3 : 300e3)) return c.odds;
+  let odds = null;
+  const lg = leagueOf(g);
+  try {
+    const sum = await espn(`${lg[2]}/summary?event=${g.id}`);
+    const p = (sum.pickcenter || []).find((x) => /draft/i.test(x.provider?.name || "")) || sum.pickcenter?.[0];
+    if (p?.details || p?.spread != null) {
+      const live = g.state === "in" && (p.pointSpread?.home?.live || p.moneyline?.home?.live);
+      const ps = live ? p.pointSpread?.home?.live?.line : null;
+      odds = { book: p.provider?.name || "", line: ps ? (String(ps).startsWith("+") ? `${g.away.abbr} -${String(ps).slice(1)}` : `${g.home.abbr} ${ps}`) : p.details || "", ou: (live && p.total?.over?.live?.line?.replace(/^o/, "")) || p.overUnder, live: !!live };
+    }
+  } catch { /* try the next source */ }
+  if (!odds) odds = await oddsApi(g).catch(() => null);
+  oddsCache.set(g.id, { at: now(), odds });
+  return odds;
+}
+// The Odds API (the-odds-api.com), through the relay, which holds the key. DraftKings' lines.
+const ODDS_API_SPORT = { nfl: "americanfootball_nfl", cfb: "americanfootball_ncaaf", nba: "basketball_nba", wnba: "basketball_wnba", cbb: "basketball_ncaab", nhl: "icehockey_nhl", mlb: "baseball_mlb", mls: "soccer_usa_mls", epl: "soccer_epl", ucl: "soccer_uefa_champs_league", laliga: "soccer_spain_la_liga", seriea: "soccer_italy_serie_a", bund: "soccer_germany_bundesliga" };
+const oddsApiLeague = new Map(); // league → { at, games }
+async function oddsApi(g) {
+  const sport = ODDS_API_SPORT[g.lg];
+  if (!sport || oddsApi.off) return null;
+  let c = oddsApiLeague.get(sport);
+  if (!c || now() - c.at > 300e3) {
+    const r = await fetch(`${RELAY}/odds?sport=${sport}`);
+    const games = r.ok ? await r.json().catch(() => null) : [];
+    if (r.status === 404 || games === null) { oddsApi.off = true; return null; } // not set up in the relay
+    c = { at: now(), games: Array.isArray(games) ? games : [] };
+    oddsApiLeague.set(sport, c);
+  }
+  const same = (a, b) => a && b && (a.toLowerCase().includes(b.toLowerCase()) || b.toLowerCase().includes(a.toLowerCase()));
+  const ev = (c.games || []).find((e) => same(e.home_team, g.home.full || g.home.name) && same(e.away_team, g.away.full || g.away.name));
+  const bk = ev?.bookmakers?.find((b) => b.key === "draftkings") || ev?.bookmakers?.[0];
+  if (!bk) return null;
+  const mk = (k) => bk.markets?.find((m) => m.key === k)?.outcomes || [];
+  const sp = mk("spreads").find((o) => o.point < 0) || mk("spreads")[0];
+  const tot = mk("totals")[0];
+  const fav = sp ? (same(sp.name, g.home.full || g.home.name) ? g.home.abbr : g.away.abbr) : "";
+  const ml = mk("h2h").sort((a, b) => a.price - b.price)[0];
+  return { book: bk.title || "DraftKings", line: sp ? `${fav} ${sp.point > 0 ? "+" : ""}${sp.point}` : ml ? `${ml.name} ${ml.price > 0 ? "+" : ""}${ml.price}` : "", ou: tot?.point ?? "", live: g.state === "in" };
+}
+// Fill odds lines on cards as they scroll into view.
+function fillOdds(box) {
+  const io = new IntersectionObserver((entries) => {
+    for (const en of entries) {
+      if (!en.isIntersecting) continue;
+      io.unobserve(en.target); // the card (the empty odds line itself is hidden, so it can't be watched)
+      const line = en.target.querySelector("[data-odds]"), g = sportsView[+line.dataset.odds];
+      if (!g || (g.odds?.line && g.state !== "in")) continue;
+      cardOdds(g).then((o) => { if (o && line.isConnected) { g.odds = o; line.innerHTML = oddsLine(g); } });
+    }
+  }, { rootMargin: "200px" });
+  box.querySelectorAll("[data-odds]").forEach((el) => io.observe(el.closest(".game")));
+}
 const bookName = (b) => (/draft\s*kings/i.test(b) ? "DraftKings" : b || "Odds");
 const leagueOf = (g) => LEAGUES.find((l) => l[0] === g.lg);
 function oddsHtml(p, live) {
@@ -1545,7 +1616,7 @@ function gameCard(g, i) {
   })();
   return `<div class="game ${live ? "live" : ""}" tabindex="0" data-game="${i}">${head}${body}
     ${g.tv ? `<div class="ft">📺 ${esc(g.tv)}</div>` : ""}
-    ${g.odds?.line ? `<div class="ft odds">${esc(bookName(g.odds.book))}: ${esc(g.odds.line)}${g.odds.ou !== "" ? ` · O/U ${esc(g.odds.ou)}` : ""}</div>` : ""}
+    ${g.event || g.state === "post" ? "" : `<div class="ft odds" data-odds="${i}">${oddsLine(g)}</div>`}
     <div class="game-btns">${g.state === "pre"
       ? `<button class="btn ${reminders.hasGame(g) ? "on" : ""}" data-gk="remind:${i}">${reminders.hasGame(g) ? "🔔 Set" : "🔔 Remind"}</button>`
       : `<button class="btn primary" data-gk="watch:${i}">▶ Watch</button>`}${canPin(g) && g.state === "in" ? `<button class="btn" data-gk="pin:${i}">${S.pinned?.id === g.id ? "Unpin" : "📌 Pin"}</button>` : ""}<button class="btn" data-gk="stats:${i}">📊 ${g.state === "post" ? "Box score" : "Stats"}</button></div></div>`;
@@ -1607,8 +1678,10 @@ async function renderSports(top) {
   document.getElementById("upd").textContent = `Updated ${fmtTime(scores.at)}`;
   const list = sortGames(tab === "now" ? games.filter((g) => g.state === "in") : games);
   sportsView = list;
-  document.getElementById("sp").innerHTML = list.length ? `<div class="games">${list.map(gameCard).join("")}</div>`
+  const sp = document.getElementById("sp");
+  sp.innerHTML = list.length ? `<div class="games">${list.map(gameCard).join("")}</div>`
     : `<div class="empty">${tab === "now" ? "Nothing live in your sports right now. See Today for what's coming up." : "No games today in your sports."}</div>`;
+  fillOdds(sp);
   clearTimeout(renderSports.t);
   renderSports.t = setTimeout(() => {
     if (S.stack[S.stack.length - 1] !== top || top.tab === "pick") return;

@@ -1,4 +1,4 @@
-/* Envision web: OLED black, #2BA7FF highlights, no white highlights. Sizes in rem follow Settings → Size. */
+/* Envision web: OLED black, #2BA7FF highlights, no white highlights. Sizes in rem follow Settings → Text size. */
 :root {
   --bg: #000; --panel: #0e1013; --surface: #16191d; --surface-hi: #22262c; --line: #1f2329;
   --text: #f2f4f7; --dim: #9aa3ad; --accent: #2BA7FF; --accent-dim: #0b2a40; --live: #ff3b4a;
@@ -7,8 +7,6 @@
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { font-size: 16px; background: var(--bg); }
-html.size-large { font-size: 19px; }
-html.size-xl { font-size: 22px; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 400 1rem/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 input { font: inherit; color: inherit; }
@@ -51,7 +49,7 @@ img { display: block; }
 .login .spinner { width: 2.4rem; height: 2.4rem; margin: 1rem auto; border: .25rem solid var(--accent-dim); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
 .error { color: #ff8a8a; text-align: center; max-width: 26rem; }
 
-/* Banner pictures keep their size whatever Settings → Size is (px, not rem). */
+/* Banner pictures keep their size whatever the text size is (px, not rem). */
 .banner { width: 100%; max-width: 420px; height: auto; border-radius: 26px; cursor: pointer; }
 
 /* Lists */
@@ -286,3 +284,6 @@ html.keys .btn:focus, html.keys .chip:focus, html.keys .nav-btn:focus, html.keys
 .cast-msg { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 1.3rem; font-weight: 700; color: var(--accent); z-index: 3; text-align: center; }
 .player.casting .cast-msg { display: block; }
 .player.casting #spin { display: none; }
+.stepper { display: flex; align-items: center; gap: .5rem; }
+.stepper b { min-width: 3.4rem; text-align: center; }
+.game .ft.odds:empty { display: none; }
