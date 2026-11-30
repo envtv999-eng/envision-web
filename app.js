@@ -188,6 +188,18 @@ function push(screen) {
 }
 function back() { if (S.stack.length) history.back(); }
 window.addEventListener("popstate", (e) => {
+  if (skipPop) {
+    skipPop--;
+    // Keep stepping over leftover sheet steps; stop at a real one (and catch up if it's a screen back).
+    if (e.state?.sheet && !openSheet()) { skipPop++; history.back(); return; }
+    if ((e.state?.depth || 0) >= S.stack.length) return;
+  }
+  const top = [...document.querySelectorAll(".dim-back")].pop();
+  if (top?._popped === false) {
+    top._popped = true; top.remove(); top.dispatchEvent(new Event("dismiss"));
+    if (e.state?.sheet && !openSheet()) { skipPop++; history.back(); }
+    return;
+  }
   if (player.picking) return player.endPick();
   const depth = e.state?.depth || 0;
   while (S.stack.length > depth) {
@@ -200,6 +212,8 @@ window.addEventListener("popstate", (e) => {
     else if (home.guideMode() && !home.drawer) { home.drawer = true; history.pushState({ depth: 0 }, ""); }
   }
   render();
+  // Landed on a leftover sheet step (that sheet closed a different way): step over it.
+  if (e.state?.sheet && !openSheet()) { skipPop++; history.back(); }
 });
 history.replaceState({ depth: 0, root: true }, "");
 history.pushState({ depth: 0 }, "");
@@ -1290,11 +1304,23 @@ function dialog(html, buttons) {
   };
   return d;
 }
+// Sheets get their own Back step (phone Back button, mouse Back, browser Back): Back closes the
+// sheet, not the screen under it. Closing it any other way takes that step back out quietly.
+let skipPop = 0;
+const openSheet = () => [...document.querySelectorAll(".dim-back")].some((x) => x._popped === false);
 function sheet(html, onPick) {
   const d = document.createElement("div");
   d.className = "dim-back";
   d.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`;
   document.body.appendChild(d);
+  history.pushState({ ...history.state, sheet: true }, "");
+  d._popped = false;
+  d.remove = () => {
+    if (!d.isConnected) return;
+    Element.prototype.remove.call(d);
+    // Take the sheet's Back step out, unless something new (like the player) was opened on top of it.
+    if (!d._popped) setTimeout(() => { if (history.state?.sheet && !openSheet()) { skipPop++; history.back(); } }, 0);
+  };
   const close = () => d.remove();
   d.onclick = (e) => {
     if (e.target === d) return close();
