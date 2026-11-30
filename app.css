@@ -288,3 +288,21 @@ html.keys .btn:focus, html.keys .chip:focus, html.keys .nav-btn:focus, html.keys
 .stepper b { min-width: 3.4rem; text-align: center; }
 .game .ft.odds:empty { display: none; }
 html { scroll-padding-top: 5rem; scroll-padding-bottom: 1rem; }
+.set-row.wrap { flex-wrap: wrap; }
+.set-row.wrap .choices { width: 100%; }
+/* Arranging lists */
+.small-chip { min-height: 2rem; font-size: .82rem; padding: 0 .8rem; }
+.sec-head.plain { cursor: default; margin-top: 1rem; }
+.reorder-bar { position: sticky; top: calc(3.6rem + var(--safe-t)); z-index: 4; display: flex; align-items: center; gap: .6rem; background: var(--accent-dim); color: var(--accent); border-radius: 1rem; padding: .5rem .5rem .5rem .9rem; margin: .4rem 0; }
+.reordering .row { cursor: default; }
+.reordering .handle { font-size: 1.4rem; color: var(--dim); cursor: grab; touch-action: none; padding: .3rem .2rem; user-select: none; }
+.reordering .mv { display: flex; gap: .1rem; }
+.reordering .mv .icon-btn { width: 2.4rem; height: 2.4rem; font-size: .9rem; color: var(--accent); }
+.reordering .row.dragging { background: var(--surface); box-shadow: 0 .4rem 1.2rem rgba(0,0,0,.6); position: relative; z-index: 2; }
+/* My teams, guide scores */
+.game.mine { border-color: var(--accent); }
+.game.mine.live { box-shadow: 0 0 0 1px #5b1c24 inset; }
+.choices.follow { margin: .5rem 0 .2rem; }
+.team-chip img { width: 1.3rem; height: 1.3rem; object-fit: contain; }
+.g-p .gscore { color: var(--live); font-weight: 700; }
+.g-p.now .tm .gscore { color: #ff6b77; }
