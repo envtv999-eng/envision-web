@@ -268,3 +268,8 @@ button.team { font: inherit; color: inherit; width: 100%; }
 .player.pinch video.main { transition: none; touch-action: none; }
 .row.on .title { color: var(--accent); }
 .player.pinch { touch-action: none; }
+.drawer .tools { align-items: center; }
+.drawer .tools .brand { height: 1.8rem; margin: 0 .3rem; }
+.drawer .tools .spacer { flex: 1; }
+.app-card { cursor: pointer; }
+.kv .grow { flex: 1; }

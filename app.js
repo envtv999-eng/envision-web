@@ -291,6 +291,19 @@ function rotateHint() {
   rotateShown = true;
   setTimeout(() => toast("📱 Turn your phone sideways for the full guide"), 700);
 }
+async function askInstall() {
+  if (isStandalone()) return ask(`<h3>Envision is installed</h3><div class="dim">You're using the installed app on this device.</div>`, [["OK", true]]);
+  if (!installPrompt) await sleep(800);
+  if (installPrompt) {
+    const inst = await ask(`<h3>Install Envision?</h3><div class="dim">Add it to your ${isTouch ? "home screen" : "computer"} so it opens like an app, without the browser bars.</div>`, [["Not now", false], ["Install", true]]);
+    if (inst === 1) { installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; }
+    return;
+  }
+  const how = isIOS ? "Tap <b>Share</b> <span style=\"font-size:1.1em\">⬆︎</span>, then <b>Add to Home Screen</b>."
+    : isTouch ? "Open the browser menu <b>⋮</b>, then <b>Add to Home screen</b> or <b>Install app</b>."
+    : "Use the <b>install icon</b> at the right end of the address bar, or the browser menu → <b>Install Envision</b>.";
+  await ask(`<h3>Add Envision to your ${isTouch ? "home screen" : "computer"}?</h3><div class="dim">${how} It then opens like an app.</div>`, [["OK", true]]);
+}
 async function firstLaunch() {
   // 1. Full screen
   if (document.documentElement.requestFullscreen && !isIOS) {
@@ -299,18 +312,7 @@ async function firstLaunch() {
     if (fs === 1) goFullscreen();
   }
   // 2. Install as an app / add to the home screen
-  if (!isStandalone()) {
-    if (!installPrompt) await sleep(800);
-    if (installPrompt) {
-      const inst = await ask(`<h3>Install Envision?</h3><div class="dim">Add it to your ${isTouch ? "home screen" : "computer"} so it opens like an app, without the browser bars.</div>`, [["Not now", false], ["Install", true]]);
-      if (inst === 1) { installPrompt.prompt(); await installPrompt.userChoice.catch(() => {}); installPrompt = null; }
-    } else {
-      const how = isIOS ? "Tap <b>Share</b> <span style=\"font-size:1.1em\">⬆︎</span>, then <b>Add to Home Screen</b>."
-        : isTouch ? "Open the browser menu <b>⋮</b>, then <b>Add to Home screen</b> or <b>Install app</b>."
-        : "Use the <b>install icon</b> at the right end of the address bar, or the browser menu → <b>Install Envision</b>.";
-      await ask(`<h3>Add Envision to your ${isTouch ? "home screen" : "computer"}?</h3><div class="dim">${how} It then opens like an app.</div>`, [["OK", true]]);
-    }
-  }
+  if (!isStandalone()) await askInstall();
   // 3. Which groups to show
   if (S.cats.length > 1) await new Promise((r) => pickGroups(r, true));
   // 4. Sports mode
@@ -492,6 +494,56 @@ function onListClick(e) {
   const row = e.target.closest("[data-i]");
   if (row && box) play(box._list[+row.dataset.i], box._list);
 }
+// Hold a channel or programme in the guide: favourite it (and see what's on).
+document.addEventListener("contextmenu", (e) => {
+  const cell = e.target.closest(".guide [data-play], .guide [data-prog]");
+  if (!cell || player.picking) return;
+  e.preventDefault();
+  const ri = cell.dataset.play ?? cell.dataset.prog.split(":")[0];
+  const c = guide.list[+ri];
+  if (c) channelSheet(c, guide.list);
+});
+
+// ------------------------------------------------------------------ reminders: switch to a programme when it starts
+const reminders = {
+  list: ls.get("reminders", []).filter((r) => r.start > now() - 10 * 60e3),
+  key: (c, p) => `${c.id}:${p.start}`,
+  has(c, p) { return reminders.list.some((r) => r.k === reminders.key(c, p)); },
+  toggle(c, p) {
+    const k = reminders.key(c, p);
+    if (reminders.has(c, p)) { reminders.list = reminders.list.filter((r) => r.k !== k); toast("Reminder removed"); }
+    else { reminders.list.push({ k, start: p.start, title: p.title, chan: { id: c.id, name: c.name, logo: c.logo, cat: c.cat } }); toast(`🔔 Will switch to ${c.name} at ${fmtTime(p.start)}`); }
+    ls.set("reminders", reminders.list);
+    reminders.redraw();
+  },
+  redraw() { if (document.getElementById("rows")) document.querySelectorAll(".g-row").forEach((row) => { const c = guide.list[+row.dataset.r]; if (c && row.querySelector(".g-progs")?._progs) guide.drawRow(row, c); }); },
+  check() {
+    const due = reminders.list.filter((r) => r.start <= now() + 5e3 && r.start > now() - 10 * 60e3);
+    if (!due.length) return;
+    reminders.list = reminders.list.filter((r) => !due.includes(r));
+    ls.set("reminders", reminders.list);
+    const r = due[due.length - 1];
+    const c = S.all?.find((x) => x.id === r.chan.id) || [...S.byCat.values()].flat().find((x) => x.id === r.chan.id) || r.chan;
+    if (S.playing?.id === c.id && player.el) return toast(`🔔 ${r.title} is starting`);
+    let n = 10;
+    const d = dialog(`<h3>🔔 ${esc(r.title)}</h3><div class="dim">Starting now on ${esc(c.name)}. Switching in <b id="remN">${n}</b>…</div>`,
+      [["Stay here", () => clearInterval(t)], ["▶ Watch now", () => { clearInterval(t); play(c, [c]); }, true]]);
+    const t = setInterval(() => {
+      n--; const el = d.querySelector("#remN");
+      if (!d.isConnected) return clearInterval(t);
+      if (el) el.textContent = n;
+      if (n <= 0) { clearInterval(t); d.remove(); play(c, [c]); }
+    }, 1000);
+    d.addEventListener("dismiss", () => clearInterval(t));
+  },
+};
+setInterval(() => S.account && reminders.check(), 10e3);
+function programDialog(c, p, list) {
+  const on = reminders.has(c, p);
+  dialog(`<h3>${esc(p.title)}</h3><div class="dim small">${new Date(p.start).toDateString() !== new Date().toDateString() ? new Date(p.start).toLocaleDateString([], { weekday: "short" }) + " " : ""}${fmtTime(p.start)} – ${fmtTime(p.end)} · ${esc(c.name)}</div><p class="small">${esc(p.desc)}</p>`,
+    [[on ? "🔕 Cancel reminder" : "🔔 Remind me", () => reminders.toggle(c, p)], [`▶ Watch ${c.name.slice(0, 22)} now`, () => play(c, list), true]]);
+}
+
 // Hold a channel (or right-click): its options and what's coming up.
 document.addEventListener("contextmenu", (e) => {
   const row = e.target.closest("[data-i]");
@@ -506,8 +558,8 @@ function channelSheet(c, list) {
   sheet(`<div style="display:flex;gap:.8rem;align-items:center">${logoBox(c.logo, c.name)}<h3 style="margin:0">${esc(c.name)}</h3></div>
     <div class="game-btns"><button class="btn primary" data-s="watch">▶ Watch</button><button class="btn" data-s="fav">${isFav(c.id) ? "★ Remove favourite" : "☆ Favourite"}</button></div>
     ${!items.length ? `<div class="section-label">On now</div><div class="kv"><div class="k"><span style="color:var(--live);font-weight:700">NOW</span></div><div><b>${esc(bareName(c))}</b></div></div>` : ""}
-    ${items.length ? `<div class="section-label">Coming up</div>${items.map((p) => `<div class="kv"><div class="k">${p.start <= now() ? '<span style="color:var(--live);font-weight:700">NOW</span>' : fmtTime(p.start)}</div><div><b>${esc(p.title)}</b><div class="small dim">${esc(p.desc).slice(0, 160)}</div></div></div>`).join("")}` : ""}`,
-  (k, close) => { close(); if (k === "watch") play(c, list); if (k === "fav") toggleFav(c); });
+    ${items.length ? `<div class="section-label">Coming up</div>${items.map((p, j) => `<div class="kv" ${p.start > now() ? `data-s="rem:${j}" tabindex="0" style="cursor:pointer"` : ""}><div class="k">${p.start <= now() ? '<span style="color:var(--live);font-weight:700">NOW</span>' : fmtTime(p.start)}</div><div class="grow"><b>${reminders.has(c, p) ? "🔔 " : ""}${esc(p.title)}</b><div class="small dim">${esc(p.desc).slice(0, 160)}</div></div>${p.start > now() ? `<span class="small accent">${reminders.has(c, p) ? "Reminder on" : "🔔 Remind"}</span>` : ""}</div>`).join("")}` : ""}`,
+  (k, close) => { close(); if (k === "watch") play(c, list); if (k === "fav") toggleFav(c); if (k.startsWith("rem:")) reminders.toggle(c, items[+k.slice(4)]); });
   loadEpg(c.id);
 }
 
@@ -539,7 +591,7 @@ const guide = {
   },
   drawerHtml() {
     return `<div class="drawer-back" data-a="closedrawer"></div><div class="drawer">
-      ${player.picking ? `<div class="tools"><span class="pick-note">Screen 2 · pick a group</span></div>` : `<div class="tools"><button class="icon-btn" data-a="search">🔍</button><button class="icon-btn" data-a="settings">⚙</button></div>`}
+      ${player.picking ? `<div class="tools"><span class="pick-note">Screen 2 · pick a group</span></div>` : `<div class="tools"><img class="brand" src="header_logo.png" alt="Envision"><span class="spacer"></span><button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>`}
       ${groupRows().filter((g) => !(player.picking && g.id === SPORTS)).map((g) => `<div class="item ${g.id === guide.cat ? "on" : ""}" data-g="${esc(g.id)}">${g.id === SPORTS || g.id === FAV || g.id === REC ? esc(g.icon) + " " : ""}${esc(g.name)}${g.adult ? " 🔒" : ""}</div>`).join("")}</div>`;
   },
   async fill(cat) {
@@ -574,7 +626,7 @@ const guide = {
     box.innerHTML = progs.map((p, j) => {
       const l = Math.max(0, (p.start - guide.start) * msPx), w = Math.max(8, (Math.min(p.end, end) - Math.max(p.start, guide.start)) * msPx);
       const live = p.start <= t && p.end > t;
-      return `<div class="g-p ${live ? "now" : ""}" style="left:${l}px;width:${w}px" data-prog="${row.dataset.r}:${j}"><div class="ti">${esc(p.title)}</div><div class="tm">${fmtTime(p.start)} – ${fmtTime(p.end)}</div></div>`;
+      return `<div class="g-p ${live ? "now" : ""}" style="left:${l}px;width:${w}px" data-prog="${row.dataset.r}:${j}"><div class="ti">${reminders.has(c, p) ? "🔔 " : ""}${esc(p.title)}</div><div class="tm">${fmtTime(p.start)} – ${fmtTime(p.end)}</div></div>`;
     }).join("");
     box._progs = progs;
     guide.stickTitles();
@@ -627,8 +679,8 @@ const guide = {
       const [ri, j] = pr.dataset.prog.split(":").map(Number);
       const c = guide.list[ri], p = pr.parentElement._progs[j];
       if (p.start <= now() && p.end > now()) return go(c);
-      return dialog(`<h3>${esc(p.title)}</h3><div class="dim small">${fmtTime(p.start)} – ${fmtTime(p.end)} · ${esc(c.name)}</div><p class="small">${esc(p.desc)}</p>`,
-        [["Close", null], [`▶ ${player.picking ? "Put on screen 2" : "Watch"}: ${c.name.slice(0, 22)}`, () => go(c), true]]);
+      if (player.picking) return go(c);
+      return programDialog(c, p, guide.list);
     }
   },
 };
@@ -1101,9 +1153,10 @@ function renderSettings(section) {
     <div class="section-label" id="s-community">Community</div><div class="card">
       <img class="banner" src="discord_join.png" alt="Join us on Discord" data-set="discord">
       <div class="small dim" style="margin-top:.5rem">News, help and channel updates from the Envision community.</div></div>
-    <div class="section-label" id="s-app">App</div><div class="card">
+    <div class="section-label" id="s-app">App</div><div class="card app-card" data-set="install" tabindex="0">
       <div class="kv"><div class="k">Version</div><div>Envision web ${esc(CFG.VERSION || "")}</div></div>
-      <div class="small dim">Install it: in Chrome or Edge use “Install app”; on iPhone use Share → Add to Home Screen.</div></div>
+      <div class="set-row"><div class="grow"><div class="t">${isStandalone() ? "Installed on this device" : "Install on this device"}</div><div class="h">${isStandalone() ? "Opens like an app from your home screen." : "Tap to add Envision to your home screen or computer."}</div></div><span class="chev">›</span></div>
+      <div class="set-row"><div class="grow"><div class="t">Updates</div><div class="h" id="updState">Checks for a newer version each time it opens.</div></div><button class="btn small-btn" data-set="update">Check now</button></div></div>
   </div>`;
   $app.onclick = async (e) => {
     if (e.target.closest("[data-a=back]")) return back();
@@ -1125,6 +1178,8 @@ function renderSettings(section) {
       return pinDialog("Choose a 4-digit PIN", (pin) => { S.adultPin = pin; ls.set("adultPin", pin); renderSettings(); });
     }
     if (k === "speed") return speedTest();
+    if (k === "update") { e.stopPropagation(); return checkUpdate(true); }
+    if (k === "install") return askInstall();
   };
   if (section) setTimeout(() => document.getElementById("s-" + section)?.scrollIntoView(), 30);
 }
@@ -1372,7 +1427,7 @@ document.addEventListener("contextmenu", async (e) => {
 let holdT = 0, lastCtx = 0;
 document.addEventListener("contextmenu", () => { lastCtx = now(); }, true);
 document.addEventListener("touchstart", (e) => {
-  const card = e.target.closest("[data-game],[data-i]");
+  const card = e.target.closest("[data-game],[data-i],.guide [data-play],.guide [data-prog]");
   if (!card) return;
   holdT = setTimeout(() => {
     holdT = -1;
@@ -1557,7 +1612,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (k === "ContextMenu" || k === "Menu" || (k === "Enter" && e.repeat)) {
     const el = document.activeElement;
-    if (el?.matches?.("[data-i],[data-game]")) { e.preventDefault(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); }
+    if (el?.matches?.("[data-i],[data-game],.guide [data-play],.guide [data-prog]")) { e.preventDefault(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); }
     return;
   }
   const dirs = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
@@ -1573,6 +1628,40 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ------------------------------------------------------------------ start
+// Updates: the site is served from GitHub, so ask it for the newest config.js and compare versions.
+// Old tabs and installed copies that were opened before an update find out here.
+const vNum = (v) => String(v || "0").split(".").map(Number).reduce((a, n) => a * 1000 + (n || 0), 0);
+async function checkUpdate(manual) {
+  const st = document.getElementById("updState");
+  if (st) st.textContent = "Checking…";
+  let latest = null;
+  try {
+    const t = await fetch(`config.js?check=${Date.now()}`, { cache: "no-store" }).then((r) => r.text());
+    latest = t.match(/VERSION:\s*["']([\d.]+)["']/)?.[1];
+  } catch (e) { /* offline */ }
+  const cur = CFG.VERSION;
+  const st2 = document.getElementById("updState");
+  if (!latest) { if (st2) st2.textContent = "Couldn't check right now."; return; }
+  if (vNum(latest) <= vNum(cur)) { if (st2) st2.textContent = `Up to date (${cur}).`; if (manual) toast(`You have the newest version (${cur})`); return; }
+  if (st2) st2.textContent = `Version ${latest} is available.`;
+  if (checkUpdate.asked && !manual) return;
+  checkUpdate.asked = true;
+  dialog(`<h3>Update available</h3><div class="dim">Envision ${esc(latest)} is out (you have ${esc(cur)}). Update now? It only takes a moment.</div>`,
+    [["Later", null], ["Update", () => applyUpdate(), true]]);
+}
+async function applyUpdate() {
+  toast("Updating…");
+  try {
+    const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
+    await Promise.all(regs.map((r) => r.update().catch(() => {})));
+    for (const k of await caches.keys()) await caches.delete(k);
+  } catch (e) { /* ignore */ }
+  location.replace(location.pathname + "?v=" + Date.now() + location.hash);
+}
+setTimeout(() => checkUpdate(false), 4000);
+setInterval(() => checkUpdate(false), 60 * 60e3);
+document.addEventListener("visibilitychange", () => { if (!document.hidden && now() - (checkUpdate.last || 0) > 10 * 60e3) { checkUpdate.last = now(); checkUpdate(false); } });
+
 (async function start() {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   if (!S.creds) return renderLogin();
