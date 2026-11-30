@@ -262,3 +262,9 @@ button.team { font: inherit; color: inherit; width: 100%; }
 .guide.picking .guide-head { box-shadow: inset 0 -2px 0 var(--accent); }
 .pinned { touch-action: none; user-select: none; }
 .pinned.dragging { cursor: grabbing; opacity: .9; box-shadow: 0 .4rem 1.4rem rgba(0,0,0,.6); }
+.p-fmt { background: rgba(255,255,255,.1); border-radius: 1.2rem; padding: .45rem .9rem; font-weight: 600; white-space: nowrap; margin-right: .3rem; }
+.player .scr { overflow: hidden; }
+.player video { transition: transform .12s ease-out; }
+.player.pinch video.main { transition: none; touch-action: none; }
+.row.on .title { color: var(--accent); }
+.player.pinch { touch-action: none; }

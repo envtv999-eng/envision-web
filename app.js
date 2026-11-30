@@ -123,6 +123,8 @@ function streamUrl(id, ext = "m3u8") {
 const EPG = new Map();
 const epgQueue = [];
 let epgBusy = 0;
+// When a channel has no guide data, its name stands in (PPV and league channels put the event in the name).
+const bareName = (c) => (c.name.replace(/^\s*[^|]{1,8}\|\s*/, "").trim() || c.name);
 function epgOf(id) { const e = EPG.get(id); return e && now() - e.at < 30 * 60e3 ? e.list : null; }
 function loadEpg(id) {
   const e = EPG.get(id);
@@ -461,7 +463,7 @@ function channelRow(c, i) {
   const pct = nn.now ? Math.min(100, (now() - nn.now.start) / (nn.now.end - nn.now.start) * 100) : 0;
   return `<div class="row" data-i="${i}" data-id="${c.id}">${logoBox(c.logo, c.name)}
     <div class="grow"><div class="title">${esc(c.name)}</div>
-      <div class="meta now">${nn.now ? esc(nn.now.title) : "&nbsp;"}</div>
+      <div class="meta now">${esc(nn.now ? nn.now.title : bareName(c))}</div>
       <div class="progress"><i style="width:${pct}%"></i></div>
       <div class="meta next">${nn.next ? `Next ${fmtTime(nn.next.start)} · ${esc(nn.next.title)}` : ""}</div></div>
     <button class="star ${isFav(c.id) ? "on" : ""}" data-star="${i}" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button></div>`;
@@ -503,6 +505,7 @@ function channelSheet(c, list) {
   const items = (epgOf(c.id) || []).filter((p) => p.end > now()).slice(0, 8);
   sheet(`<div style="display:flex;gap:.8rem;align-items:center">${logoBox(c.logo, c.name)}<h3 style="margin:0">${esc(c.name)}</h3></div>
     <div class="game-btns"><button class="btn primary" data-s="watch">▶ Watch</button><button class="btn" data-s="fav">${isFav(c.id) ? "★ Remove favourite" : "☆ Favourite"}</button></div>
+    ${!items.length ? `<div class="section-label">On now</div><div class="kv"><div class="k"><span style="color:var(--live);font-weight:700">NOW</span></div><div><b>${esc(bareName(c))}</b></div></div>` : ""}
     ${items.length ? `<div class="section-label">Coming up</div>${items.map((p) => `<div class="kv"><div class="k">${p.start <= now() ? '<span style="color:var(--live);font-weight:700">NOW</span>' : fmtTime(p.start)}</div><div><b>${esc(p.title)}</b><div class="small dim">${esc(p.desc).slice(0, 160)}</div></div></div>`).join("")}` : ""}`,
   (k, close) => { close(); if (k === "watch") play(c, list); if (k === "fav") toggleFav(c); });
   loadEpg(c.id);
@@ -567,7 +570,7 @@ const guide = {
     const box = row.querySelector(".g-progs");
     const slotPx = box.offsetWidth / 24, msPx = slotPx / (30 * 60e3), end = guide.start + 24 * 30 * 60e3, t = now();
     const progs = (epgOf(c.id) || []).filter((p) => p.end > guide.start && p.start < end);
-    if (!progs.length) { box.innerHTML = `<div class="g-p none" style="left:0;width:${box.offsetWidth}px" data-play="${row.dataset.r}"><div class="ti">No details</div></div>`; return; }
+    if (!progs.length) { box.innerHTML = `<div class="g-p none" style="left:0;width:${box.offsetWidth}px" data-play="${row.dataset.r}"><div class="ti">${esc(bareName(c))}</div></div>`; return; }
     box.innerHTML = progs.map((p, j) => {
       const l = Math.max(0, (p.start - guide.start) * msPx), w = Math.max(8, (Math.min(p.end, end) - Math.max(p.start, guide.start)) * msPx);
       const live = p.start <= t && p.end > t;
@@ -724,19 +727,54 @@ player.build = function () {
     // Multiview: tapping the silent screen gives it the sound (and the channel buttons).
     const scr = e.target.closest(".scr");
     if (scr && player.layout !== "single" && !scr.querySelector("video").classList.contains("audio")) return player.setAudio(scr.querySelector("video").classList.contains("second") ? "second" : "main");
+    if (player.panned) { player.panned = false; return; }
     player.controls = !player.controls;
     player.drawControls();
   });
-  let y0 = null;
-  el.addEventListener("touchstart", (e) => { y0 = e.touches[0].clientY; }, { passive: true });
+  let y0 = null, pinch = null, pan = null;
+  const pinchOn = () => player.format() === "pinch" && player.layout === "single";
+  el.addEventListener("touchstart", (e) => {
+    if (e.target.closest("#pc button, .pinned")) { y0 = null; return; }
+    if (pinchOn() && e.touches.length === 2) {
+      const [a, b] = e.touches;
+      pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: player.zoom.z };
+      y0 = null; pan = null; return;
+    }
+    y0 = e.touches[0].clientY;
+    pan = pinchOn() && player.zoom.z > 1.01 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, ox: player.zoom.x, oy: player.zoom.y } : null;
+  }, { passive: true });
+  el.addEventListener("touchmove", (e) => {
+    if (pinch && e.touches.length === 2) {
+      const [a, b] = e.touches;
+      player.zoom.z = Math.max(1, Math.min(4, pinch.z * Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY) / pinch.d));
+      player.applyFormat();
+    } else if (pan && e.touches.length === 1) {
+      player.zoom.x = pan.ox + (e.touches[0].clientX - pan.x);
+      player.zoom.y = pan.oy + (e.touches[0].clientY - pan.y);
+      player.applyFormat();
+      y0 = null; player.panned = true;
+    }
+  }, { passive: true });
   el.addEventListener("touchend", (e) => {
+    if (pinch) { if (e.touches.length < 2) { pinch = null; player.panned = true; } return; }
+    pan = null;
     if (y0 == null) return;
     const dy = e.changedTouches[0].clientY - y0;
     if (Math.abs(dy) > 80) player.key(dy < 0 ? "up" : "down");
     y0 = null;
   });
+  // Mouse wheel zooms too when Pinch to zoom is chosen; double-click resets it.
+  el.addEventListener("wheel", (e) => {
+    if (!pinchOn() || e.target.closest("#pc")) return;
+    e.preventDefault();
+    player.zoom.z = Math.max(1, Math.min(4, player.zoom.z * (e.deltaY < 0 ? 1.1 : 0.9)));
+    player.applyFormat();
+  }, { passive: false });
+  el.addEventListener("dblclick", () => { if (pinchOn()) { player.zoom = { z: 1, x: 0, y: 0 }; player.applyFormat(); } });
   player.layout = "single";
   player.audio = "main";
+  player.zoom = { z: 1, x: 0, y: 0 };
+  player.applyFormat();
   player.drawControls();
   pinned.draw();
   setTimeout(focusFirst, 0);
@@ -769,7 +807,8 @@ player.drawControls = function () {
   const pct = nn.now ? Math.min(100, (now() - nn.now.start) / (nn.now.end - nn.now.start) * 100) : 0;
   const multi = player.layout !== "single";
   pc.innerHTML = `<div class="p-top"><button class="nav-btn" data-k="back" aria-label="Back">‹</button>${logoBox(c.logo, c.name)}
-      <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : ""}</div></div>
+      <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
+      <button class="p-fmt" data-k="format" aria-label="Picture format">▣ ${esc(FORMATS[player.format()].name)}</button>
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
     <div class="p-bottom"><div class="p-bar"><i style="width:${pct}%"></i></div>
@@ -819,6 +858,7 @@ player.key = function (k) {
     case "down": return player.step(1);
     case "last": return S.previous ? play(S.previous, player.list) : toast("No earlier channel yet");
     case "pin": pinned.toggle(player.game); break;
+    case "format": return player.formatSheet();
     case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
     case "full": (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.({ navigationUI: "hide" }))?.catch?.(() => {}); break;
     case "guide": back(); setTimeout(() => { if (!home.guideMode()) guide.forced = true; render(); }, 60); return;
@@ -832,6 +872,48 @@ player.key = function (k) {
   }
   player.drawControls();
 };
+// Picture format (like a TV's aspect button). Applies to the main screen in single view.
+const FORMATS = {
+  fit: { name: "Fit", hint: "Whole picture, black bars if needed" },
+  fill: { name: "Fill", hint: "Fills the screen, trims the edges" },
+  zoom: { name: "Zoom", hint: "Fills and zooms in a little more (removes black borders built into the picture)" },
+  stretch: { name: "Stretch", hint: "Stretches to the screen's shape" },
+  pinch: { name: "Pinch to zoom", hint: "Pinch (or mouse wheel) to zoom, drag to move, double-tap to reset" },
+};
+player.format = () => (FORMATS[ls.get("format", "fit")] ? ls.get("format", "fit") : "fit");
+player.applyFormat = function () {
+  if (!player.el) return;
+  const f = player.format(), single = player.layout === "single";
+  player.el.querySelectorAll("video").forEach((v) => {
+    const main = v.classList.contains("main");
+    const mode = single && main ? f : "fit";
+    v.style.objectFit = mode === "fill" || mode === "zoom" ? "cover" : mode === "stretch" ? "fill" : "contain";
+    const z = player.zoom || { z: 1, x: 0, y: 0 };
+    if (mode === "zoom") v.style.transform = "scale(1.2)";
+    else if (mode === "pinch" && z.z > 1) {
+      // keep the picture covering the screen while panning
+      const mx = (innerWidth * (z.z - 1)) / 2, my = (innerHeight * (z.z - 1)) / 2;
+      z.x = Math.max(-mx, Math.min(mx, z.x)); z.y = Math.max(-my, Math.min(my, z.y));
+      v.style.transform = `translate(${z.x}px, ${z.y}px) scale(${z.z})`;
+    } else v.style.transform = "";
+  });
+  player.el.classList.toggle("pinch", f === "pinch" && single);
+};
+player.formatSheet = function () {
+  const cur = player.format();
+  const d = sheet(`<h3>Picture format</h3><div class="list">${Object.entries(FORMATS).map(([k, f]) => `<div class="row ${cur === k ? "on" : ""}" data-s="${k}"><div class="badge">${cur === k ? "✓" : ""}</div><div class="grow"><div class="title">${esc(f.name)}</div><div class="meta">${esc(f.hint)}</div></div></div>`).join("")}</div>
+    ${player.layout !== "single" ? `<div class="small dim" style="margin-top:.6rem">Multiview always shows the whole picture.</div>` : ""}`,
+  (k, close) => {
+    close();
+    ls.set("format", k);
+    player.zoom = { z: 1, x: 0, y: 0 };
+    player.applyFormat();
+    player.drawControls();
+    toast(`Picture: ${FORMATS[k].name}`);
+  });
+  setTimeout(() => usingKeys && d.querySelector(".row.on, .row")?.focus(), 0);
+};
+
 // Multiview layouts (2 screens). Screen 1 is the big or left one; Swap trades their places.
 const LAYOUTS = {
   side: { name: "Side by side", art: '<i style="left:4%;top:28%;width:44%;height:44%"></i><i class="b" style="left:52%;top:28%;width:44%;height:44%"></i>' },
@@ -845,6 +927,7 @@ player.applyLayout = function () {
   if (player.layout !== "single") el.classList.add(player.layout, "c-" + (ls.get("pipCorner", "tr")), "p-" + (ls.get("pipSize", "m")));
   el.querySelector("video.second").parentElement.classList.toggle("hidden", player.layout === "single");
   el.querySelectorAll(".scr").forEach((x) => x.classList.toggle("multi", player.layout !== "single"));
+  player.applyFormat();
 };
 player.layoutSheet = function () {
   const corner = ls.get("pipCorner", "tr"), size = ls.get("pipSize", "m");
