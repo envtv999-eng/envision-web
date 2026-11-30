@@ -17,6 +17,18 @@ const ls = {
   set(k, v) { try { localStorage.setItem("env." + k, JSON.stringify(v)); } catch { /* full or private */ } },
   del(k) { try { localStorage.removeItem("env." + k); } catch { /* ignore */ } },
 };
+// The login: kept on this device ("Stay signed in"), or only until the browser or app is closed.
+const login = {
+  get() { try { return ls.get("creds", null) || JSON.parse(sessionStorage.getItem("env.creds")); } catch { return null; } },
+  save(c, stay) {
+    ls.set("stayIn", stay);
+    try { sessionStorage.removeItem("env.creds"); } catch { /* ignore */ }
+    if (stay) return ls.set("creds", c);
+    ls.del("creds");
+    try { sessionStorage.setItem("env.creds", JSON.stringify(c)); } catch { /* private mode */ }
+  },
+  clear() { ls.del("creds"); try { sessionStorage.removeItem("env.creds"); } catch { /* ignore */ } },
+};
 const now = () => Date.now();
 const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 // When a game starts: "7:05 PM" today, "Tomorrow 7:05 PM", "Sat Dec 5 · 1:00 PM" later on. Games with
@@ -70,7 +82,7 @@ function logoBox(url, name) {
 
 // ------------------------------------------------------------------ state
 const S = {
-  creds: ls.get("creds", null),
+  creds: login.get(),
   account: null,
   cats: [],
   byCat: new Map(),         // category id → channels
@@ -302,6 +314,8 @@ function renderLogin(error = "") {
     <label class="field">👤<input id="u" autocomplete="username" placeholder="Username" value="${esc(S.creds?.u || "")}"></label>
     <label class="field">🔑<input id="p" type="password" autocomplete="current-password" placeholder="Password"><button class="icon-btn" id="eye" type="button" aria-label="Show password">👁</button></label>
     ${error ? `<div class="error">${esc(error)}</div>` : ""}
+    <label class="stay"><input type="checkbox" id="stay" ${ls.get("stayIn", true) ? "checked" : ""}> Stay signed in on this device</label>
+    <div class="small dim stay-hint">Untick on a shared TV or computer: you'll be signed out when the browser or app is closed.</div>
     <button class="btn primary" id="go">Sign in</button>
     <img class="banner" src="order_now.png" alt="Order now" id="order" style="max-width:360px;margin-top:1rem">
   </div>`;
@@ -311,6 +325,7 @@ function renderLogin(error = "") {
     const btn = document.getElementById("go");
     btn.disabled = true; btn.textContent = "Signing in…";
     S.creds = { u, p };
+    login.stay = document.getElementById("stay").checked;
     try { await signIn(); } catch (e) { S.creds = null; renderLogin(e.message); }
   };
   document.getElementById("go").onclick = go;
@@ -325,7 +340,7 @@ async function signIn() {
   if (!ui || String(ui.auth) !== "1") throw new Error("Wrong username or password.");
   if (ui.status && ui.status !== "Active") throw new Error(`Your account is ${ui.status.toLowerCase()}. Renew it to keep watching.`);
   S.account = ui;
-  ls.set("creds", S.creds);
+  login.save(S.creds, login.stay ?? ls.get("stayIn", true));
   await loadCategories();
   render();
   if (S.pinned) pinned.start();
@@ -396,8 +411,28 @@ async function askInstall() {
     : "Use the <b>install icon</b> at the right end of the address bar, or the browser menu → <b>Install Envision</b>.";
   await ask(`<h3>Add Envision to your ${isTouch ? "home screen" : "computer"}?</h3><div class="dim">${how} It then opens like an app.</div>`, [["OK", true]]);
 }
-async function firstLaunch() {
-  // 1. Full screen
+// Setup: text size, with the same A− / A+ as Settings and a live preview (the whole app resizes).
+function askTextSize() {
+  return new Promise((done) => {
+    const body = () => `<h3>Text size</h3><div class="dim small" style="margin-bottom:.8rem">Make words and buttons bigger or smaller. You can change it later in Settings → Guide.</div>
+      <div class="stepper size-pick"><button class="btn" data-s="-5" aria-label="Smaller" ${S.size <= SIZE_MIN ? "disabled" : ""}>A−</button><b>${S.size}%</b><button class="btn" data-s="5" aria-label="Bigger" ${S.size >= SIZE_MAX ? "disabled" : ""}>A+</button></div>
+      <div class="size-sample">Tonight: Patriots at Chargers · 8:20 PM</div>
+      <div class="game-btns sticky-btns" style="margin-top:1rem">${S.size !== 100 ? `<button class="btn" data-s="reset">100%</button>` : ""}<button class="btn primary" data-s="done">Done</button></div>`;
+    const d = sheet(body(), (k) => {
+      if (k === "done") return finish();
+      S.size = k === "reset" ? 100 : S.size + +k;
+      applySize(); ls.set("size", S.size);
+      keepPlace(d, k, () => { d.querySelector(".sheet").innerHTML = `<div class="grab"></div>${body()}`; });
+    });
+    const finish = onClose(d, done);
+    focusSoon(d, "[data-s='done']");
+  });
+}
+// keep: what "Restart setup" kept (those steps show your earlier choices).
+async function firstLaunch(keep = {}) {
+  // 1. Text size (100% unless you kept yours)
+  await askTextSize();
+  // 2. Full screen
   if (document.documentElement.requestFullscreen && !isIOS) {
     const fs = await ask(`<h3>Full screen?</h3><div class="dim">Open Envision in full screen every time this site opens.</div>`, [["No", false], ["Yes, full screen", true]]);
     ls.set("fullscreen", fs === 1);
@@ -412,7 +447,8 @@ async function firstLaunch() {
   ls.set("setup2", true);
   if (sm === 1) {
     setPref("sportsOn", true);
-    setPref("leagues", []); scores.at = 0; // start with none: pick the ones you want
+    if (!(keep.sports && S.leagues?.length)) setPref("leagues", []); // start with none: pick the ones you want
+    scores.at = 0;
     return askSports((skipped) => {
       if (skipped) return rotateHint();
       pickTeams(() => push({ type: "sports", tab: "now" }), true);
@@ -673,6 +709,8 @@ function onListClick(e) {
 }
 
 // ------------------------------------------------------------------ reminders: switch to a programme when it starts
+// Reminders for guide shows (not games).
+const progReminders = () => reminders.list.filter((r) => r.chan);
 const reminders = {
   list: ls.get("reminders", []).filter((r) => r.start > now() - 10 * 60e3),
   key: (c, p) => `${c.id}:${p.start}`,
@@ -1446,6 +1484,7 @@ function renderSettings(section, focusSel) {
     <div class="section-label" id="s-guide">Guide</div><div class="card">
       ${row("Text size", "Words, buttons, the guide and Settings. 100% is normal.", `<div class="stepper"><button class="btn small-btn" data-size="-5" aria-label="Smaller" ${S.size <= SIZE_MIN ? "disabled" : ""}>A−</button><b>${S.size}%</b><button class="btn small-btn" data-size="5" aria-label="Bigger" ${S.size >= SIZE_MAX ? "disabled" : ""}>A+</button></div>`)}
       ${S.size !== 100 ? `<button class="chip" data-size="reset">Back to 100%</button>` : ""}
+      ${row("Programme reminders", progReminders().length ? `${plural(progReminders().length, "reminder")} set` : "None set. Tap a show that hasn't started to set one.", progReminders().length ? `<button class="btn small-btn" data-set="clearrem">Clear</button>` : "", 'style="margin-top:.8rem"')}
       ${row("Groups", S.hidden.length ? `${S.cats.length - S.hidden.length} of ${S.cats.length} shown` : "All shown", `<button class="btn small-btn" data-set="groups">Show / hide</button><button class="btn small-btn" data-set="arrange">⇅ Reorder</button>`, 'style="margin-top:.8rem"')}</div>
     <div class="section-label" id="s-adult">Adult content</div><div class="card">
       ${row("Adult groups", S.adultPin ? "Shown with 🔒. Opening one asks for your PIN." : "Hidden. Set a PIN to show them, locked.", `<button class="btn small-btn" data-set="pin">${S.adultPin ? "Remove PIN" : "Set a PIN"}</button>`)}</div>
@@ -1469,7 +1508,9 @@ function renderSettings(section, focusSel) {
     <div class="section-label" id="s-app">App</div><div class="card">
       <div class="kv"><div class="k">Version</div><div>Envision web ${esc(CFG.VERSION || "")}</div></div>
       ${row(isStandalone() ? "Installed on this device" : "Install on this device", isStandalone() ? "Opens like an app from your home screen." : "Add Envision to your home screen or computer.", `<button class="btn small-btn" data-set="install">${isStandalone() ? "Info" : "Install"}</button>`)}
-      ${row("Updates", `<span id="updState">Checks for a newer version each time it opens.</span>`, `<button class="btn small-btn" data-set="update">Check now</button>`)}</div>
+      ${row("Updates", `<span id="updState">Checks for a newer version each time it opens.</span>`, `<button class="btn small-btn" data-set="update">Check now</button>`)}
+      ${row("Clean site cache", `<span id="cacheSize">Checking how much is stored…</span><br>Removes saved app files and loaded guide data, then reloads. Your login, favourites and settings stay.`, `<button class="btn small-btn" data-set="cache">Clean</button>`)}
+      ${row("Restart initial setup", "Runs the first-time questions again. You choose what to keep.", `<button class="btn small-btn" data-set="restart">Restart</button>`)}</div>
   </div>`;
   // After a change: redraw, keeping the place (and the highlight, for remotes).
   const again = renderSettings;
@@ -1502,17 +1543,111 @@ function renderSettings(section, focusSel) {
       const d = sheet(`<h3>Reorder groups</h3><div class="list" id="sgroups">${orderedCats().filter((c) => (!isAdultCat(c) || S.adultPin) && !S.hidden.includes(c.category_id)).map((c) => `<div class="row" data-key="${esc(c.category_id)}"><div class="grow"><div class="title">${esc(c.category_name)}</div></div></div>`).join("")}</div>`);
       return reorderGroups(d.querySelector("#sgroups"), () => d.remove());
     }
-    if (k === "signout") return dialog(`<h3>Sign out?</h3><div class="dim">Favourites stay on this device.</div>`, [["Cancel", null], ["Sign out", () => { ls.del("creds"); S.creds = null; S.account = null; S.stack = []; pinned.stop(); render(); }, true]]);
+    if (k === "signout") return dialog(`<h3>Sign out?</h3><div class="dim">Favourites stay on this device.</div>`, [["Cancel", null], ["Sign out", () => { login.clear(); S.creds = null; S.account = null; S.stack = []; pinned.stop(); render(); }, true]]);
     if (k === "pin") {
       if (S.adultPin) return askPin(() => { setPref("adultPin", ""); S.adultOpen = false; again("adult", "[data-set=pin]"); });
       return pinDialog("Choose a 4-digit PIN", (pin) => { setPref("adultPin", pin); again("adult", "[data-set=pin]"); });
     }
+    if (k === "clearrem") {
+      const n = progReminders().length;
+      return dialog(`<h3>Clear ${plural(n, "programme reminder")}?</h3><div class="dim">Game reminders stay. This can't be undone.</div>`,
+        [["Cancel", null], ["Clear", () => { reminders.list = reminders.list.filter((r) => !r.chan); reminders.save(); toast("Programme reminders cleared"); again("guide", "[data-jump=guide]"); }, true]]);
+    }
+    if (k === "cache") return cleanCache();
+    if (k === "restart") return restartSetup();
     if (k === "speed") return speedTest();
     if (k === "update") return checkUpdate(true);
     if (k === "install") return askInstall();
   };
+  showCacheSize();
   if (section) document.getElementById("s-" + section)?.scrollIntoView();
   if (focusSel && usingKeys) document.querySelector(focusSel)?.focus({ preventScroll: true });
+}
+// ---- App: the site's cache, and restarting the first-time setup
+const fmtBytes = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+async function showCacheSize() {
+  const el = document.getElementById("cacheSize");
+  const est = await navigator.storage?.estimate?.().catch(() => null);
+  if (!el?.isConnected) return;
+  if (!est || est.usage == null) { el.textContent = "This browser doesn't say how much is stored. Normal is under 5 MB."; return; }
+  const u = est.usage;
+  el.textContent = `${fmtBytes(u)} stored · ${u < 5e6 ? "normal (under 5 MB)" : u < 20e6 ? "a little high (normal is under 5 MB)" : "high: worth cleaning (normal is under 5 MB)"}`;
+}
+// Clean: saved app files (the offline copy), the service worker and everything loaded this visit.
+// Login, favourites and settings are data, not cache, so they stay.
+function cleanCache() {
+  dialog(`<h3>Clean site cache?</h3><div class="dim">Envision reloads with fresh files. You stay signed in, and favourites and settings stay.<br><br><span class="small">Logos from channel websites are kept by the browser itself: clear those in your browser's settings if needed.</span></div>`,
+    [["Cancel", null], ["Clean", async () => {
+      toast("Cleaning…");
+      const before = (await navigator.storage?.estimate?.().catch(() => null))?.usage;
+      try {
+        for (const k of await caches.keys()) await caches.delete(k);
+        for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister();
+      } catch { /* not supported here */ }
+      try { if (before != null) sessionStorage.setItem("env.cleaned", String(before)); } catch { /* ignore */ }
+      location.replace(location.pathname + "?v=" + Date.now() + location.hash);
+    }, true]]);
+}
+// After a clean: say how much was freed.
+(async () => {
+  let before = null;
+  try { before = sessionStorage.getItem("env.cleaned"); sessionStorage.removeItem("env.cleaned"); } catch { /* ignore */ }
+  if (before == null) return;
+  const after = (await navigator.storage?.estimate?.().catch(() => null))?.usage;
+  setTimeout(() => toast(after != null && +before > after ? `Cache cleaned · freed ${fmtBytes(+before - after)}` : "Cache cleaned"), 1500);
+})();
+// What "Restart initial setup" can keep. Start screen and login always stay; everything else not
+// listed (buffer, data saver, picture format, Multiview layout, pinned score, hidden games, full
+// screen) goes back to how it was at the first start.
+const KEEPS = [
+  ["groups", "Groups shown and their order", ["hiddenGroups", "groupOrder"]],
+  ["favs", "Favourite channels", ["favs"]],
+  ["sports", "Your sports", ["leagues", "sportsOn"]],
+  ["teams", "Favourite teams", ["myTeams", "autoRem"]],
+  ["recents", "Recent channels", ["recents", "lastGroup"]],
+  ["size", "Text size", ["size"]],
+  ["pin", "Adult PIN", ["adultPin"]],
+  ["reminders", "Reminders", ["reminders"]],
+];
+const RESET_ALWAYS = ["buffer", "saver", "format", "multiLayout", "pipCorner", "pipSize", "pinPos", "pinned", "hiddenGames", "fullscreen"];
+function restartSetup() {
+  const keep = Object.fromEntries(KEEPS.map(([k]) => [k, true]));
+  const body = () => `<h3>Restart initial setup</h3><div class="dim small" style="margin-bottom:.7rem">Runs the first-time questions again. Tick what to keep: kept choices show up already filled in. Your login and start screen always stay.</div>
+    <div class="list">${KEEPS.filter(([k]) => k !== "pin" || S.adultPin).map(([k, label]) => `<div class="row" data-s="${k}"><div class="badge">${keep[k] ? "✓" : ""}</div><div class="grow"><div class="title">${esc(label)}</div><div class="meta">${keep[k] ? "Keep" : "Start over"}</div></div></div>`).join("")}</div>
+    <div class="small dim" style="margin:.6rem .2rem 0">Also back to normal: buffer, data saver, picture format, Multiview layout, pinned score, hidden games.</div>
+    <div class="game-btns sticky-btns" style="margin-top:1rem"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="go">Restart setup</button></div>`;
+  const d = sheet(body(), (k, close) => {
+    if (k === "cancel") return close();
+    if (k === "go") {
+      close();
+      // Dropping the adult PIN needs the PIN, so a restart can't be used to get around it.
+      return S.adultPin && !keep.pin ? askPin(() => resetSetup(keep)) : resetSetup(keep);
+    }
+    keep[k] = !keep[k];
+    keepPlace(d, k, () => { d.querySelector(".sheet").innerHTML = `<div class="grab"></div>${body()}`; });
+  });
+  focusSoon(d, ".row");
+}
+function resetSetup(keep) {
+  for (const [k, , keys] of KEEPS) if (!keep[k]) keys.forEach((x) => ls.del(x));
+  RESET_ALWAYS.forEach((x) => ls.del(x));
+  ls.del("setup2");
+  // Back to the saved (or first-start) values.
+  Object.assign(S, {
+    favs: ls.get("favs", []), hidden: ls.get("hiddenGroups", []), groupOrder: ls.get("groupOrder", []), recents: ls.get("recents", []),
+    lastGroup: ls.get("lastGroup", null), size: ls.get("size", 100), adultPin: ls.get("adultPin", ""), adultOpen: false,
+    leagues: ls.get("leagues", null), sportsOn: ls.get("sportsOn", true), myTeams: ls.get("myTeams", []),
+    buffer: "normal", saver: "off", stack: [],
+  });
+  if (!keep.reminders) reminders.list = [];
+  applySize();
+  pinned.stop();
+  hiddenGames.list = [];
+  S.all = null; allPromise = null; scores.at = 0;
+  guide.cat = null; home.drawer = false; guide.forced = false;
+  history.replaceState({ depth: 0 }, "");
+  render();
+  firstLaunch(keep);
 }
 async function speedTest() {
   const out = document.getElementById("speed");
