@@ -2495,7 +2495,7 @@ const changelog = {
   },
   // After an update: the changes since the version this device had before (new installs: nothing).
   afterUpdate() {
-    const seen = ls.get("seenVersion", null);
+    const seen = ls.get("seenVersion", "3.9"); // set up before the changelog existed (3.9): show 4.0's notes once
     ls.set("seenVersion", CFG.VERSION);
     if (seen && vNum(seen) < vNum(CFG.VERSION)) setTimeout(() => changelog.show(seen), 1200);
   },
