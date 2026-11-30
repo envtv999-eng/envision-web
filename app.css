@@ -287,3 +287,4 @@ html.keys .btn:focus, html.keys .chip:focus, html.keys .nav-btn:focus, html.keys
 .stepper { display: flex; align-items: center; gap: .5rem; }
 .stepper b { min-width: 3.4rem; text-align: center; }
 .game .ft.odds:empty { display: none; }
+html { scroll-padding-top: 5rem; scroll-padding-bottom: 1rem; }

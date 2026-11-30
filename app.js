@@ -77,9 +77,9 @@ function openCat(id, then) {
   return cat && isAdultCat(cat) && !S.adultOpen ? askPin(go) : go();
 }
 
-// Text size: 90–125 %. Everything sized in rem follows (lists, guide, player, settings, buttons);
+// Text size: 80–135 %. Everything sized in rem follows (lists, guide, player, settings, buttons);
 // the Order now and Discord pictures are sized in px, so they stay the same.
-const SIZE_MIN = 90, SIZE_MAX = 125;
+const SIZE_MIN = 80, SIZE_MAX = 135;
 function applySize() {
   S.size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(+S.size / 5) * 5 || 100));
   document.documentElement.style.fontSize = (16 * S.size / 100) + "px";
@@ -1817,10 +1817,11 @@ function focusables(scope) {
 }
 // Focus the first thing worth landing on when a screen opens with the remote.
 function focusFirst() {
+  navX = null;
   if (!usingKeys) return;
   const scope = navScope();
   if (scope === player.el) return scope.querySelector(".p-key")?.focus();
-  const pick = scope.querySelector(".drawer .item.on, .row, .g-chan, .game, .team, .chip.on, input, .btn.primary, .p-key") || focusables(scope)[0];
+  const pick = scope.querySelector(".drawer .item.on, .row, .g-chan, .game, .team, .chip.on, [data-jump], input, .btn.primary, .p-key") || focusables(scope)[0];
   pick?.focus({ preventScroll: false });
 }
 function revealInGuide(el) {
@@ -1836,30 +1837,55 @@ function revealInGuide(el) {
   if (r.top < head) gs.scrollTop -= head - r.top + 6;
   else if (r.bottom > box.bottom) gs.scrollTop += r.bottom - box.bottom + 6;
 }
+// Arrow keys move by lines: ▲ ▼ go to the nearest row above or below (never skipping one), and
+// within it to the item closest to where you were across the screen (remembered, so going down a
+// column of the guide or Settings stays in that column). ◀ ▶ move along the row.
+let navX = null;
 function move(dir) {
   const scope = navScope();
   const list = focusables(scope);
   const cur = document.activeElement;
-  if (!cur || cur === document.body || !scope.contains(cur)) {
-    return focusFirst();
-  }
+  if (!cur || cur === document.body || !scope.contains(cur)) return focusFirst();
   const a = cur.getBoundingClientRect();
   const acx = (a.left + a.right) / 2, acy = (a.top + a.bottom) / 2;
-  let best = null, bestScore = Infinity;
-  for (const el of list) {
-    if (el === cur) continue;
-    const b = el.getBoundingClientRect();
-    const bcx = (b.left + b.right) / 2, bcy = (b.top + b.bottom) / 2;
-    let main, side;
-    if (dir === "down") { if (b.top < a.bottom - 6) continue; main = b.top - a.bottom; side = b.right < a.left || b.left > a.right ? Math.abs(bcx - acx) : 0; }
-    if (dir === "up") { if (b.bottom > a.top + 6) continue; main = a.top - b.bottom; side = b.right < a.left || b.left > a.right ? Math.abs(bcx - acx) : 0; }
-    if (dir === "right") { if (b.left < a.right - 6) continue; main = b.left - a.right; side = b.bottom < a.top || b.top > a.bottom ? Math.abs(bcy - acy) : Math.abs(bcy - acy) / 4; }
-    if (dir === "left") { if (b.right > a.left + 6) continue; main = a.left - b.right; side = b.bottom < a.top || b.top > a.bottom ? Math.abs(bcy - acy) : Math.abs(bcy - acy) / 4; }
-    const score = main + side * 3;
-    if (score < bestScore) { bestScore = score; best = el; }
+  let best = null;
+  if (dir === "up" || dir === "down") {
+    const down = dir === "down";
+    const cands = list.filter((el) => {
+      if (el === cur) return false;
+      const b = el.getBoundingClientRect();
+      return down ? b.top >= a.bottom - 6 && (b.top + b.bottom) / 2 > acy + 4 : b.bottom <= a.top + 6 && (b.top + b.bottom) / 2 < acy - 4;
+    }).map((el) => ({ el, r: el.getBoundingClientRect() }));
+    if (!cands.length) return;
+    // The nearest line: the closest item, and everything that shares its line.
+    const near = cands.reduce((m, c) => (down ? (c.r.top < m.r.top ? c : m) : (c.r.bottom > m.r.bottom ? c : m)));
+    const line = cands.filter((c) => (down ? c.r.top < near.r.bottom - 4 : c.r.bottom > near.r.top + 4));
+    const x = navX ?? acx;
+    const dist = (c) => (x >= c.r.left && x <= c.r.right ? 0 : Math.min(Math.abs(x - c.r.left), Math.abs(x - c.r.right)));
+    best = line.reduce((m, c) => (dist(c) < dist(m) ? c : m)).el;
+    if (navX == null) navX = acx;
+  } else {
+    let bestScore = Infinity;
+    for (const el of list) {
+      if (el === cur) continue;
+      const b = el.getBoundingClientRect();
+      const bcy = (b.top + b.bottom) / 2;
+      let main;
+      if (dir === "right") { if (b.left < a.right - 6) continue; main = b.left - a.right; }
+      else { if (b.right > a.left + 6) continue; main = a.left - b.right; }
+      // Stay on the same line when there is something there.
+      const sameLine = b.bottom > a.top + 4 && b.top < a.bottom - 4;
+      const score = main + (sameLine ? 0 : 2000 + Math.abs(bcy - acy) * 3);
+      if (score < bestScore) { bestScore = score; best = el; }
+    }
   }
-  if (best) { best.focus({ preventScroll: true }); revealInGuide(best); }
+  if (!best) return;
+  best.focus({ preventScroll: true });
+  revealInGuide(best);
+  if (dir === "left" || dir === "right") { const r = best.getBoundingClientRect(); navX = (r.left + r.right) / 2; }
 }
+// A tap or a new screen forgets the remembered column.
+addEventListener("pointerdown", () => { navX = null; }, true);
 document.addEventListener("keydown", (e) => {
   const k = e.key;
   const typing = e.target.tagName === "INPUT" && e.target.type !== "checkbox";
