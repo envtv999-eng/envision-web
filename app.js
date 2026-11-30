@@ -1789,8 +1789,9 @@ function loadScores(force) {
   if (now() - scores.at < (force ? 15e3 : 30e3)) return Promise.resolve(scores.games);
   scores.p = Promise.all(pickedLeagues().map((lg) => espn(lg[2] + "/scoreboard").then((d) => (d.events || []).map((e) => parseGame(e, lg))).catch(() => [])))
     .then((out) => {
-      // Off-season, ESPN lists the next games on the calendar, even months away: keep the coming week only.
-      scores.games = out.flat().filter((g) => g.state !== "pre" || g.start < now() + 7 * 864e5);
+      // ESPN lists the whole week (NFL: Thursday's finals until next week) and, off-season, games months
+      // away. Keep: live games, games in the coming week, and finals that started in the last 15 hours.
+      scores.games = out.flat().filter((g) => g.state === "in" || (g.state === "pre" ? g.start < now() + 7 * 864e5 : g.start > now() - 15 * 36e5));
       scores.at = now();
       if (S.myTeams.length) autoRemind(scores.games);
       return scores.games;
