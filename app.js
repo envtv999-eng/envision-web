@@ -395,11 +395,13 @@ function goFullscreen(toggle) {
   document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
 }
 // "Full screen every time": browsers only allow it after a tap or key press, so the first one does it.
-if (ls.get("fullscreen", false)) {
-  const once = () => { goFullscreen(); removeEventListener("pointerup", once, true); removeEventListener("keyup", once, true); };
-  addEventListener("pointerup", once, true);
-  addEventListener("keyup", once, true);
-}
+// Full screen (setup or Settings): hides the phone's status bar and navigation bar. Phones drop full
+// screen after a Back gesture or switching apps, and a page may only ask for it on a tap or key,
+// so every tap or key while it's off asks again.
+const wantFull = () => !!document.documentElement.requestFullscreen && !isIOS && ls.get("fullscreen", false);
+const keepFull = () => { if (wantFull() && !document.fullscreenElement) goFullscreen(); };
+addEventListener("pointerup", keepFull, true);
+addEventListener("keyup", keepFull, true);
 let rotateShown = false;
 function rotateHint() {
   if (rotateShown || !isTouch || home.guideMode()) return;
@@ -1226,7 +1228,7 @@ player.key = function (k) {
     case "format": return player.formatSheet();
     case "cast": return castTV.pick();
     case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
-    case "full": goFullscreen(true); break;
+    case "full": ls.set("fullscreen", !document.fullscreenElement); goFullscreen(true); break;
     // Guide (button or swipe right): close the player and any lists under it, open the guide on this channel's group.
     case "guide": return toGuide(S.cats.some((x) => x.category_id === S.playing?.cat) ? S.playing.cat : null);
     case "recents": return toGuide(REC);
@@ -1548,6 +1550,7 @@ function renderSettings(section, focusSel) {
       <div class="kv"><div class="k">Version</div><div>Envision web ${esc(CFG.VERSION || "")}</div></div>
       ${row(isStandalone() ? "Installed on this device" : "Install on this device", isStandalone() ? "Opens like an app from your home screen." : "Add Envision to your home screen or computer.", `<button class="btn small-btn" data-set="install">${isStandalone() ? "Info" : "Install"}</button>`)}
       ${row("Updates", `<span id="updState">Checks for a newer version each time it opens.</span>`, `<button class="btn small-btn" data-set="update">Check now</button>`)}
+      ${document.documentElement.requestFullscreen && !isIOS ? row("Hide status bar and navigation bar", "Full screen on Android: the top bar (time, battery) and the bottom bar (Back, Home) stay hidden. Swipe from the edge to see them for a moment.", sw(ls.get("fullscreen", false), "full")) : ""}
       ${row("Changelog", "What changed in each version.", `<button class="btn small-btn" data-set="changelog">Show</button>`)}
       ${row("Clean site cache", `<span id="cacheSize">Checking how much is stored…</span><br>Removes saved app files and loaded guide data, then reloads. Your login, favourites and settings stay.`, `<button class="btn small-btn" data-set="cache">Clean</button>`)}
       ${row("Restart initial setup", "Runs the first-time questions again. You choose what to keep.", `<button class="btn small-btn" data-set="restart">Restart</button>`)}</div>
@@ -1568,6 +1571,13 @@ function renderSettings(section, focusSel) {
     const bf = t("buf");
     if (bf) { setPref("buffer", bf); return again("playback", `[data-buf="${bf}"]`); }
     const k = t("set");
+    if (k === "full") {
+      const on = !ls.get("fullscreen", false);
+      ls.set("fullscreen", on);
+      if (on) goFullscreen();
+      else setTimeout(() => document.fullscreenElement && document.exitFullscreen().catch(() => {}), 300);
+      return again("app", "[data-set=full]");
+    }
     if (k === "sports") {
       setPref("sportsOn", !S.sportsOn);
       if (!S.sportsOn) pinned.stop(); else if (S.pinned) pinned.start();

@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.4 · 2026-11-30
+- Settings → App: Hide status bar and navigation bar (full screen on Android)
+- Full screen stays on: if your phone drops it (Back gesture, switching apps), the next tap brings it back
+
 ## 4.3 · 2026-11-30
 - Wider edge space for your phone's Back gesture: sideways swipes starting near the left or right edge are ignored by the player
 
