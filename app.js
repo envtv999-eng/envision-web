@@ -1070,7 +1070,7 @@ player.build = function () {
     player.drawControls();
   });
   let y0 = null, x0 = null, pinch = null, pan = null;
-  const EDGE = 40; // px kept free at the left and right edges for the system Back gesture
+  const EDGE = 80; // px kept free at the left and right edges for the system Back gesture
   const pinchOn = () => player.format() === "pinch" && player.layout === "single";
   el.addEventListener("touchstart", (e) => {
     if (e.target.closest("#pc button, .pinned")) { y0 = null; return; }
