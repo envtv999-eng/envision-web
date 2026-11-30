@@ -837,11 +837,11 @@ player.build = function () {
   player.applyFormat();
   player.drawControls();
   pinned.draw();
-  cast.load();
+  castTV.load();
   setTimeout(focusFirst, 0);
 };
 player.tune = function (c) {
-  if (cast.send(c)) { loadEpg(c.id).then(() => player.drawControls()); return player.drawControls(); }
+  if (castTV.send(c)) { loadEpg(c.id).then(() => player.drawControls()); return player.drawControls(); }
   const v = player.el.querySelector("video.main");
   document.getElementById("pmsg").classList.add("hidden");
   document.getElementById("spin").classList.remove("hidden");
@@ -873,7 +873,7 @@ player.drawControls = function () {
   const multi = player.layout !== "single";
   pc.innerHTML = `<div class="p-top"><button class="nav-btn" data-k="back" aria-label="Back">‹</button>${logoBox(c.logo, c.name)}
       <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
-      ${cast.ready || cast.airplay || cast.session ? `<button class="p-fmt ${cast.session ? "on" : ""}" data-k="cast" aria-label="Cast to TV">📺 ${cast.session ? "Casting" : "Cast"}</button>` : ""}
+      ${castTV.ready || castTV.airplay || castTV.session ? `<button class="p-fmt ${castTV.session ? "on" : ""}" data-k="cast" aria-label="Cast to TV">📺 ${castTV.session ? "Casting" : "Cast"}</button>` : ""}
       <button class="p-fmt" data-k="format" aria-label="Picture format">▣ ${esc(FORMATS[player.format()].name)}</button>
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
@@ -925,7 +925,7 @@ player.key = function (k) {
     case "last": return S.previous ? play(S.previous, player.list) : toast("No earlier channel yet");
     case "pin": pinned.toggle(player.game); break;
     case "format": return player.formatSheet();
-    case "cast": return cast.pick();
+    case "cast": return castTV.pick();
     case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
     case "full": (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.({ navigationUI: "hide" }))?.catch?.(() => {}); break;
     case "guide": back(); setTimeout(() => { if (!home.guideMode()) guide.forced = true; render(); }, 60); return;
@@ -940,56 +940,58 @@ player.key = function (k) {
   player.drawControls();
 };
 // ------------------------------------------------------------------ casting: Chromecast (Chrome) and AirPlay (Safari)
-const cast = {
+// (named castTV: the Cast SDK itself takes the global name "cast")
+const CF = () => window.cast.framework;
+const castTV = {
   ready: false,   // a Cast device can be picked (Chrome with the Cast SDK)
   session: null,
   device: "",
   airplay: !!window.WebKitPlaybackTargetAvailabilityEvent,
   load() {
-    if (cast.loading || cast.airplay || !window.chrome) return;
-    cast.loading = true;
+    if (castTV.loading || castTV.airplay || !window.chrome) return;
+    castTV.loading = true;
     window.__onGCastApiAvailable = (ok) => {
       if (!ok || !window.cast?.framework) return;
-      const ctx = cast.framework.CastContext.getInstance();
+      const ctx = CF().CastContext.getInstance();
       ctx.setOptions({ receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID, autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED });
-      ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, (e) => {
-        const S_ = cast.framework.SessionState;
+      ctx.addEventListener(CF().CastContextEventType.SESSION_STATE_CHANGED, (e) => {
+        const S_ = CF().SessionState;
         if (e.sessionState === S_.SESSION_STARTED || e.sessionState === S_.SESSION_RESUMED) {
-          cast.session = ctx.getCurrentSession();
-          cast.device = cast.session?.getCastDevice()?.friendlyName || "your TV";
-          if (player.el && S.playing) cast.send(S.playing);
+          castTV.session = ctx.getCurrentSession();
+          castTV.device = castTV.session?.getCastDevice()?.friendlyName || "your TV";
+          if (player.el && S.playing) castTV.send(S.playing);
         }
-        if (e.sessionState === S_.SESSION_ENDED) { cast.session = null; cast.local(true); }
+        if (e.sessionState === S_.SESSION_ENDED) { castTV.session = null; castTV.local(true); }
       });
-      cast.ready = true;
+      castTV.ready = true;
       player.drawControls();
     };
     loadScript("https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1").catch(() => {});
   },
   // The Cast button: Chromecast picker, or AirPlay's picker on Apple devices.
   async pick() {
-    if (cast.airplay) {
+    if (castTV.airplay) {
       const v = player.el.querySelector("video.main");
       // AirPlay can't send hls.js video, so switch this screen to Safari's own player first.
       if (v._hls) { v._hls.destroy(); v._hls = null; v.src = streamUrl(S.playing.id); v.play().catch(() => {}); }
       return v.webkitShowPlaybackTargetPicker?.();
     }
-    if (cast.session) return dialog(`<h3>📺 Casting to ${esc(cast.device)}</h3><div class="dim">${esc(S.playing?.name || "")}</div>`,
-      [["Keep casting", null], ["Stop casting", () => cast.framework.CastContext.getInstance().endCurrentSession(true), true]]);
-    if (!cast.ready) return toast("No Cast devices found. Use Chrome on the same Wi-Fi as your Chromecast or Google TV.");
-    cast.framework.CastContext.getInstance().requestSession().catch(() => {});
+    if (castTV.session) return dialog(`<h3>📺 Casting to ${esc(castTV.device)}</h3><div class="dim">${esc(S.playing?.name || "")}</div>`,
+      [["Keep casting", null], ["Stop casting", () => CF().CastContext.getInstance().endCurrentSession(true), true]]);
+    if (!castTV.ready) return toast("No Cast devices found. Use Chrome on the same Wi-Fi as your Chromecast or Google TV.");
+    CF().CastContext.getInstance().requestSession().catch(() => {});
   },
   // Send a channel to the TV; this screen goes quiet and shows "Casting to …".
   send(c) {
-    if (!cast.session) return false;
+    if (!castTV.session) return false;
     const info = new chrome.cast.media.MediaInfo(streamUrl(c.id), "application/x-mpegurl");
     info.streamType = chrome.cast.media.StreamType.LIVE;
     info.hlsSegmentFormat = chrome.cast.media.HlsSegmentFormat.TS;
     info.metadata = new chrome.cast.media.GenericMediaMetadata();
     info.metadata.title = c.name;
     if (c.logo) info.metadata.images = [new chrome.cast.Image(c.logo)];
-    cast.session.loadMedia(new chrome.cast.media.LoadRequest(info)).catch(() => toast(`Your TV couldn't play ${c.name}`));
-    cast.local(false);
+    castTV.session.loadMedia(new chrome.cast.media.LoadRequest(info)).catch(() => toast(`Your TV couldn't play ${c.name}`));
+    castTV.local(false);
     return true;
   },
   // Pause this screen while casting; pick up again when casting stops.
@@ -998,7 +1000,7 @@ const cast = {
     const v = player.el.querySelector("video.main");
     player.el.classList.toggle("casting", !on);
     const m = document.getElementById("castmsg");
-    if (m) m.textContent = on ? "" : `📺 Playing on ${cast.device}`;
+    if (m) m.textContent = on ? "" : `📺 Playing on ${castTV.device}`;
     if (on) { if (S.playing) player.tune(S.playing); } else detach(v);
     player.drawControls();
   },
