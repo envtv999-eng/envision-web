@@ -505,11 +505,12 @@ async function groupSports() {
   try { games = await loadScores(); } catch { /* shows "No games" */ }
   if (!document.getElementById("gsports")) return;
   const live = games.filter((g) => g.state === "in");
-  const list = sortGames(live.length ? live : games.filter((g) => g.state === "pre")).slice(0, 12);
+  // Above the groups: live games, otherwise only what starts in the next 24 hours (the Sports page has the rest).
+  const list = sortGames(live.length ? live : games.filter((g) => g.state === "pre" && !g.tbd && g.start < now() + 864e5)).slice(0, 12);
   sportsView = list;
   document.getElementById("gs-sub").textContent = live.length ? `${live.length} live now` : list.length ? "Coming up" : "";
   const focused = document.activeElement?.closest?.("#gsports [data-game]")?.dataset.game;
-  box.innerHTML = list.length ? list.map(gameCard).join("") : `<div class="empty" style="padding:1rem">No games right now in your sports.</div>`;
+  box.innerHTML = list.length ? list.map(gameCard).join("") : `<div class="empty" style="padding:1rem">No games in the next 24 hours in your sports.</div>`;
   fillOdds(box);
   if (focused != null) box.querySelector(`[data-game="${focused}"]`)?.focus();
   clearTimeout(groupSports.t);
@@ -1631,7 +1632,8 @@ function loadScores(force) {
   if (now() - scores.at < (force ? 15e3 : 30e3)) return Promise.resolve(scores.games);
   scores.p = Promise.all(pickedLeagues().map((lg) => espn(lg[2] + "/scoreboard").then((d) => (d.events || []).map((e) => parseGame(e, lg))).catch(() => [])))
     .then((out) => {
-      scores.games = out.flat();
+      // Off-season, ESPN lists the next games on the calendar, even months away: keep the coming week only.
+      scores.games = out.flat().filter((g) => g.state !== "pre" || g.start < now() + 7 * 864e5);
       scores.at = now();
       if (S.myTeams.length) autoRemind(scores.games);
       return scores.games;
