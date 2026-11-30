@@ -691,6 +691,7 @@ function detach(video) {
   video.load();
 }
 async function attach(video, c) {
+  if (video.classList.contains("second")) video.parentElement.querySelector(".tag").textContent = player.audio === "second" ? "2 🔊" : "2";
   video._hls?.destroy();
   video._hls = null;
   video.removeAttribute("src");
@@ -835,7 +836,11 @@ player.tune = function (c) {
   player.drawControls();
 };
 player.failed = function (video, c) {
-  if (video.classList.contains("main")) {
+  if (video.classList.contains("second")) {
+    video.parentElement.querySelector(".tag").textContent = "2 · not playing";
+    return toast(`${c.name} isn't playing right now. Use Change screen 2 to pick another.`);
+  }
+  {
     document.getElementById("spin")?.classList.add("hidden");
     const m = document.getElementById("pmsg");
     m.classList.remove("hidden");
