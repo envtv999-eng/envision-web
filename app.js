@@ -365,7 +365,7 @@ const STARTS = [["guide", "Guide"], ["sports", "Sports"], ["favs", "Favourites"]
 const startScreen = () => (S.start === "sports" && !S.sportsOn ? "guide" : S.start || (S.sportsOn ? "sports" : "guide"));
 function openStart() {
   const st = startScreen();
-  if (st === "sports") return push({ type: "sports", tab: "now" });
+  if (st === "sports") return push({ type: "sports", tab: "all" });
   if (st === "guide") return; // the home screen: the guide (sideways) or the groups
   if (st === "favs") {
     if (home.guideMode()) { guide.cat = FAV; return render(); }
@@ -460,7 +460,7 @@ async function firstLaunch(keep = {}) {
     scores.at = 0;
     return askSports((skipped) => {
       if (skipped) return rotateHint();
-      pickTeams(() => push({ type: "sports", tab: "now" }), true);
+      pickTeams(() => push({ type: "sports", tab: "all" }), true);
     });
   }
   setPref("sportsOn", false);
@@ -541,7 +541,7 @@ function groupRows() {
   return rows;
 }
 function openGroup(id) {
-  if (id === SPORTS) return push({ type: "sports", tab: "now" });
+  if (id === SPORTS) return push({ type: "sports", tab: "all" });
   openCat(id, () => push({ type: "channels", cat: id }));
 }
 
@@ -914,7 +914,7 @@ const guide = {
     if (g) {
       const id = g.dataset.g;
       home.drawer = false;
-      if (id === SPORTS) return push({ type: "sports", tab: "now" });
+      if (id === SPORTS) return push({ type: "sports", tab: "all" });
       return openCat(id, () => { guide.cat = id; guide.render(); setTimeout(focusFirst, 300); });
     }
     const a = t.closest("[data-a]")?.dataset.a;
@@ -2200,12 +2200,12 @@ function askSports(onDone) {
   focusSoon(d, "[data-lg]");
 }
 async function renderSports(top) {
-  const tab = top.tab || "now";
+  const tab = top.tab || "all";
   $app.innerHTML = `<div class="topbar"><button class="nav-btn" data-a="back" aria-label="Back">‹</button><h1>Sports<div class="sub" id="upd"></div></h1>
     <button class="icon-btn" data-a="search" aria-label="Search">🔍</button></div>
     <div class="page"><div class="chips-bar">
-      <button class="chip ${tab === "now" ? "on" : ""}" data-tab="now">▶ Playing now<span class="live-dot"></span></button>
       <button class="chip ${tab === "all" ? "on" : ""}" data-tab="all">All games</button>
+      <button class="chip ${tab === "mine" ? "on" : ""}" data-tab="mine">★ My teams<span class="live-dot hidden" id="mineDot" title="Live now"></span></button>
       <button class="chip ${tab === "pick" ? "on" : ""}" data-tab="pick">✎ Your sports</button></div>
     <div id="sp"><div class="empty">Loading scores…</div></div>
     <div class="small dim" style="margin-top:1rem">Hold a game (or right-click, or press Menu) for every channel showing it.</div></div>`;
@@ -2233,12 +2233,15 @@ async function renderSports(top) {
   try { games = await loadScores(); } catch (e) { document.getElementById("sp").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (topScreen() !== top || !document.getElementById("sp")) return;
   document.getElementById("upd").textContent = `Updated ${fmtTime(scores.at)}`;
-  const inTab = tab === "now" ? games.filter((g) => g.state === "in") : games;
+  // My teams: your teams' games and the events (UFC, racing, golf) in your sports. The red dot: one is live.
+  const mineOrEvent = (g) => isMine(g) || !!g.event;
+  document.getElementById("mineDot")?.classList.toggle("hidden", !games.some((g) => g.state === "in" && mineOrEvent(g) && !hiddenGames.has(g)));
+  const inTab = tab === "mine" ? games.filter(mineOrEvent) : games;
   const list = sortGames(shown(inTab)), hid = inTab.length - list.length;
   sportsView = list;
   const sp = document.getElementById("sp");
   sp.innerHTML = (list.length ? `<div class="games">${list.map(gameCard).join("")}</div>`
-    : `<div class="empty">${tab === "now" ? "Nothing live in your sports right now. See All games for what's coming up." : "No games this week in your sports."}</div>`)
+    : `<div class="empty">${tab === "mine" ? (S.myTeams.length ? "No games for your teams this week." : "No teams picked yet. Pick them in ✎ Your sports.") : "No games this week in your sports."}</div>`)
     + (hid ? `<div class="hidden-note small dim">${plural(hid, "hidden game")} <button class="chip small-chip" data-a="unhide">Show again</button></div>` : "");
   fillOdds(sp);
   clearTimeout(renderSports.t);

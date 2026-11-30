@@ -2,6 +2,11 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.6 · 2026-11-30
+- Sports opens on All games
+- Playing now is now My teams: your teams' games plus events (UFC, racing, golf) in your sports
+- The red dot on My teams shows only when one of them is live
+
 ## 4.5 · 2026-11-30
 - Player: channel up and down are round buttons floating on the right
 - Player: Last channel, Recents and Settings are icon buttons
