@@ -56,7 +56,7 @@ const S = {
   adultPin: ls.get("adultPin", ""),
   adultOpen: false,
   leagues: ls.get("leagues", null), // null: every sport
-  sportsMode: ls.get("sportsMode", false),
+  get sportsMode() { return this.sportsOn; }, // Sports mode is on whenever Sports is on
   buffer: ls.get("buffer", "normal"),
   pinned: ls.get("pinned", null),
   lastGroup: ls.get("lastGroup", null),
@@ -176,6 +176,7 @@ function push(screen) {
 }
 function back() { if (S.stack.length) history.back(); }
 window.addEventListener("popstate", (e) => {
+  if (player.picking) return player.endPick();
   const depth = e.state?.depth || 0;
   while (S.stack.length > depth) {
     const top = S.stack.pop();
@@ -316,10 +317,9 @@ async function firstLaunch() {
   ls.set("sportsAsked", true);
   if (sm === 1) {
     S.sportsOn = true; ls.set("sportsOn", true);
-    S.sportsMode = true; ls.set("sportsMode", true);
     return askSports(() => push({ type: "sports", tab: "now" }));
   }
-  S.sportsMode = false; ls.set("sportsMode", false);
+  S.sportsOn = false; ls.set("sportsOn", false);
   render();
   rotateHint();
 }
@@ -521,10 +521,12 @@ const guide = {
     guide.start = Math.floor((now() - 30 * 60e3) / (30 * 60e3)) * 30 * 60e3;
     const slots = 24; // 12 hours
     const times = Array.from({ length: slots }, (_, i) => `<div class="t">${fmtTime(guide.start + i * 30 * 60e3)}</div>`).join("");
-    $app.innerHTML = `<div class="guide">
-      <div class="guide-head"><button class="nav-btn" data-a="drawer" aria-label="Groups">☰</button><span class="grp" data-a="drawer">${esc(name)}</span><span class="spacer"></span>
+    const pick = player.picking;
+    $app.innerHTML = `<div class="guide ${pick ? "picking" : ""}">
+      <div class="guide-head"><button class="nav-btn" data-a="drawer" aria-label="Groups">☰</button><span class="grp" data-a="drawer">${esc(name)} ▾</span><span class="spacer"></span>
+        ${pick ? `<span class="pick-note">Pick screen 2</span><button class="btn small-btn" data-a="cancelpick">Cancel</button>` : `
         ${guide.forced ? `<button class="icon-btn" data-a="list" aria-label="List view" title="List view">☷</button>` : ""}
-        <button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>
+        <button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button>`}</div>
       <div class="guide-scroll" id="gs"><div class="guide-grid" id="gg"><div class="g-times"><div class="corner"></div>${times}</div><div id="rows"><div class="empty">Loading…</div></div><div class="now-line" id="nl"></div></div></div>
       <button class="btn small-btn g-now-btn" data-a="now">◉ Now</button></div>
       ${home.drawer ? guide.drawerHtml() : ""}`;
@@ -534,8 +536,8 @@ const guide = {
   },
   drawerHtml() {
     return `<div class="drawer-back" data-a="closedrawer"></div><div class="drawer">
-      <div class="tools"><button class="icon-btn" data-a="search">🔍</button><button class="icon-btn" data-a="settings">⚙</button></div>
-      ${groupRows().map((g) => `<div class="item ${g.id === guide.cat ? "on" : ""}" data-g="${esc(g.id)}">${g.id === SPORTS || g.id === FAV || g.id === REC ? esc(g.icon) + " " : ""}${esc(g.name)}${g.adult ? " 🔒" : ""}</div>`).join("")}</div>`;
+      ${player.picking ? `<div class="tools"><span class="pick-note">Screen 2 · pick a group</span></div>` : `<div class="tools"><button class="icon-btn" data-a="search">🔍</button><button class="icon-btn" data-a="settings">⚙</button></div>`}
+      ${groupRows().filter((g) => !(player.picking && g.id === SPORTS)).map((g) => `<div class="item ${g.id === guide.cat ? "on" : ""}" data-g="${esc(g.id)}">${g.id === SPORTS || g.id === FAV || g.id === REC ? esc(g.icon) + " " : ""}${esc(g.name)}${g.adult ? " 🔒" : ""}</div>`).join("")}</div>`;
   },
   async fill(cat) {
     let list;
@@ -607,6 +609,8 @@ const guide = {
       return cat && isAdultCat(cat) && !S.adultOpen ? askPin(go) : go();
     }
     const a = t.closest("[data-a]")?.dataset.a;
+    const go = (c) => { if (!player.picking) return play(c, guide.list); player.pendingSecond = c; history.back(); };
+    if (a === "cancelpick") return history.back();
     if (a === "drawer") { home.drawer = true; guide.render(); return focusFirst(); }
     if (a === "closedrawer") { home.drawer = false; return guide.render(); }
     if (a === "search") { home.drawer = false; return push({ type: "search" }); }
@@ -614,14 +618,14 @@ const guide = {
     if (a === "now") return guide.placeNow(true);
     if (a === "list") { guide.forced = false; return render(); }
     const pl = t.closest("[data-play]");
-    if (pl) return play(guide.list[+pl.dataset.play], guide.list);
+    if (pl) return go(guide.list[+pl.dataset.play]);
     const pr = t.closest("[data-prog]");
     if (pr) {
       const [ri, j] = pr.dataset.prog.split(":").map(Number);
       const c = guide.list[ri], p = pr.parentElement._progs[j];
-      if (p.start <= now() && p.end > now()) return play(c, guide.list);
+      if (p.start <= now() && p.end > now()) return go(c);
       return dialog(`<h3>${esc(p.title)}</h3><div class="dim small">${fmtTime(p.start)} – ${fmtTime(p.end)} · ${esc(c.name)}</div><p class="small">${esc(p.desc)}</p>`,
-        [["Close", null], [`▶ Watch ${c.name.slice(0, 22)} now`, () => play(c, guide.list), true]]);
+        [["Close", null], [`▶ ${player.picking ? "Put on screen 2" : "Watch"}: ${c.name.slice(0, 22)}`, () => go(c), true]]);
     }
   },
 };
@@ -692,6 +696,8 @@ function play(c, list) {
   if (!c) return;
   if (S.playing && S.playing.id !== c.id) S.previous = S.playing;
   S.playing = c;
+  player.game = play.game || null; // the game this channel was opened for (offers 📌 Pin score)
+  play.game = null;
   player.list = list || player.list || [c];
   addRecent(c);
   if (S.stack[S.stack.length - 1]?.type !== "player") {
@@ -774,6 +780,7 @@ player.drawControls = function () {
         <button class="p-key" data-k="up"><span class="ic">▲</span>Ch +</button>
         <button class="p-key" data-k="down"><span class="ic">▼</span>Ch −</button>
         <button class="p-key" data-k="settings"><span class="ic">⚙</span>Settings</button>
+        ${canPin(player.game) ? `<button class="p-key" data-k="pin"><span class="ic">📌</span>${S.pinned?.id === player.game.id ? "Unpin score" : "Pin score"}</button>` : ""}
         ${multi ? `
         <button class="p-key" data-k="layout"><span class="ic">⧉</span>Layout: ${esc(LAYOUTS[player.layout]?.name || "")}</button>
         <button class="p-key" data-k="sound"><span class="ic">🔊</span>Sound: screen ${player.audio === "second" ? 2 : 1}</button>
@@ -800,6 +807,7 @@ player.step = function (d) {
     return player.drawControls();
   }
   const i = list.findIndex((x) => x.id === S.playing.id);
+  play.game = player.game;
   play(list[(i + d + list.length) % list.length], list);
 };
 player.key = function (k) {
@@ -810,8 +818,9 @@ player.key = function (k) {
     case "up": return player.step(-1);
     case "down": return player.step(1);
     case "last": return S.previous ? play(S.previous, player.list) : toast("No earlier channel yet");
+    case "pin": pinned.toggle(player.game); break;
     case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
-    case "full": (document.fullscreenElement ? document.exitFullscreen() : player.el.requestFullscreen?.())?.catch?.(() => {}); break;
+    case "full": (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.({ navigationUI: "hide" }))?.catch?.(() => {}); break;
     case "guide": back(); setTimeout(() => { if (!home.guideMode()) guide.forced = true; render(); }, 60); return;
     case "recents": back(); setTimeout(() => { guide.cat = REC; if (!home.guideMode()) guide.forced = true; render(); }, 60); return;
     case "settings": back(); setTimeout(() => push({ type: "settings", section: "playback" }), 60); return;
@@ -858,21 +867,33 @@ player.layoutSheet = function () {
   });
   setTimeout(() => usingKeys && d.querySelector(".lay.on, .lay")?.focus(), 0);
 };
+// Multiview: pick screen 2 from the full guide (any group). The player stays playing underneath.
 player.pickSecond = function () {
-  const list = player.list.filter((c) => c.id !== S.playing.id).slice(0, 300);
-  const d = sheet(`<h3>Screen 2</h3><div class="dim small" style="margin-bottom:.6rem">Pick a second channel from ${esc(player.list.length > 1 ? "this list" : "your channels")}.</div>
-    <div class="list">${list.map((c, i) => `<div class="row" data-s="${i}">${logoBox(c.logo, c.name)}<div class="grow"><div class="title">${esc(c.name)}</div></div></div>`).join("") || '<div class="empty">Open a group first, then Multiview.</div>'}</div>`,
-  (k, close) => {
-    close();
-    const c = list[+k];
+  player.picking = true;
+  player.el.classList.add("behind");
+  home.drawer = false;
+  if (!home.guideMode()) guide.forced = true;
+  history.pushState({ depth: S.stack.length, pick: true }, "");
+  guide.render();
+  toast("Pick a channel for screen 2");
+};
+player.endPick = function () {
+  player.picking = false;
+  home.drawer = false;
+  player.el?.classList.remove("behind");
+  const c = player.pendingSecond;
+  player.pendingSecond = null;
+  if (c && player.el) {
     S.second = c;
     if (player.layout === "single") player.layout = ls.get("multiLayout", "side");
     player.applyLayout();
     attach(player.el.querySelector("video.second"), c);
     loadEpg(c.id);
-    player.drawControls();
-  });
-  setTimeout(() => usingKeys && d.querySelector(".row")?.focus(), 0);
+  }
+  player.controls = true;
+  player.drawControls();
+  pinned.draw();
+  setTimeout(focusFirst, 0);
 };
 player.closeSecond = function () {
   const v = player.el.querySelector("video.second");
@@ -907,7 +928,7 @@ function stopPlayer() {
   player.el.remove();
   player.el = null;
   clearTimeout(player.hideT);
-  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  player.picking = false;
 }
 
 // ------------------------------------------------------------------ search
@@ -971,8 +992,7 @@ function renderSettings(section) {
   <div class="page">
     <div class="chips-bar">${["General", "Account", "Guide", "Adult", "Playback", "Sports", "Community", "App"].map((s) => `<button class="chip" data-jump="${s.toLowerCase()}">${s}</button>`).join("")}</div>
     <div class="section-label" id="s-general">General</div><div class="card">
-      <div class="set-row"><div class="grow"><div class="t">Sports</div><div class="h">Live games, scores and pinned scores.</div></div>${sw(S.sportsOn, "sports")}</div>
-      ${S.sportsOn ? `<div class="set-row"><div class="grow"><div class="t">Sports mode</div><div class="h">Opens on what's playing now and keeps the score of the game you're watching on screen.</div></div>${sw(S.sportsMode, "mode")}</div>` : ""}
+      <div class="set-row"><div class="grow"><div class="t">Sports mode</div><div class="h">Opens on live games, shows your sports above the groups, and lets you pin a score on screen.</div></div>${sw(S.sportsOn, "sports")}</div>
       <div class="set-row"><div class="grow"><div class="t">Internet speed test</div><div class="h" id="speed">Checks how fast your connection is right now.</div></div><button class="btn small-btn" data-set="speed">Run</button></div></div>
     <div class="section-label" id="s-account">Account</div><div class="card">
       <div class="kv"><div class="k">Username</div><div>${esc(ui.username || S.creds?.u)}</div></div>
@@ -1014,7 +1034,6 @@ function renderSettings(section) {
     if (k === "discord") return window.open(CFG.DISCORD_URL, "_blank", "noopener");
     if (k === "leagues") return push({ type: "sports", tab: "pick" });
     if (k === "groups") return pickGroups(() => renderSettings("guide"));
-    if (k === "mode") { setSportsMode(!S.sportsMode); return renderSettings("general"); }
     const bf = e.target.closest("[data-buf]");
     if (bf) { S.buffer = bf.dataset.buf; ls.set("buffer", S.buffer); return renderSettings("playback"); }
     if (k === "signout") return dialog(`<h3>Sign out?</h3><div class="dim">Favourites stay on this device.</div>`, [["Cancel", null], ["Sign out", () => { ls.del("creds"); S.creds = null; S.account = null; S.stack = []; pinned.stop(); render(); }, true]]);
@@ -1147,20 +1166,23 @@ async function watchGame(g) {
   toast("Finding a channel…");
   const f = await feedsFor(g).catch(() => []);
   if (!f.length) return gameFeeds(g, f);
-  if (S.sportsMode && g.state === "in" && S.pinned?.id !== g.id) pinned.toggle(g, true);
+  play.game = g;
   play(f[0], f);
 }
 function gameFeeds(g, feeds) {
   sheet(`<h3>${esc(gameTitle(g))}</h3>
     <div class="dim small" style="margin-bottom:.6rem">${feeds.length ? `Showing on ${feeds.length} channel${feeds.length === 1 ? "" : "s"}. Pick another if one is down.` : "No channel in your guide names this right now."}${g.tv ? ` On TV: ${esc(g.tv)}.` : ""}</div>
     <div class="list">${feeds.map((c, i) => `<div class="row" tabindex="0" data-s="${i}">${logoBox(c.logo, c.name)}<div class="grow"><div class="title">${esc(c.name)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>
-    <button class="btn" data-s="search" style="width:100%;margin-top:.7rem">🔍 Search the guide for it</button>`,
+    <div class="game-btns" style="margin-top:.7rem">${canPin(g) ? `<button class="btn" data-s="pin">${S.pinned?.id === g.id ? "Unpin score" : "📌 Pin score"}</button>` : ""}<button class="btn" data-s="search">🔍 Search the guide</button></div>`,
   (k, close) => {
     close();
+    if (k === "pin") return pinned.toggle(g);
     if (k === "search") { searchFor(g.event ? g.words[0] : g.home.name); return; }
+    play.game = g;
     play(feeds[+k], feeds);
   });
 }
+const canPin = (g) => S.sportsOn && g && !g.event && g.state !== "post";
 function gameCard(g, i) {
   const live = g.state === "in";
   const when = g.state === "pre" ? fmtTime(g.start) : esc(g.detail);
@@ -1171,7 +1193,7 @@ function gameCard(g, i) {
   })();
   return `<div class="game ${live ? "live" : ""}" tabindex="0" data-game="${i}">${head}${body}
     ${g.tv ? `<div class="ft">📺 ${esc(g.tv)}</div>` : ""}
-    <div class="game-btns"><button class="btn primary" data-gk="watch:${i}">▶ Watch</button>${live && !g.event ? `<button class="btn" data-gk="pin:${i}">${S.pinned?.id === g.id ? "Unpin" : "📌 Pin"}</button>` : `<button class="btn" data-gk="feeds:${i}">Channels</button>`}</div></div>`;
+    <div class="game-btns"><button class="btn primary" data-gk="watch:${i}">▶ Watch</button>${canPin(g) ? `<button class="btn" data-gk="pin:${i}">${S.pinned?.id === g.id ? "Unpin" : "📌 Pin"}</button>` : `<button class="btn" data-gk="feeds:${i}">Channels</button>`}</div></div>`;
 }
 function leaguePickerHtml() {
   return `<div class="team-grid">${LEAGUES.map((l) => {
@@ -1210,7 +1232,6 @@ function askSports(onDone) {
 async function renderSports(top) {
   const tab = top.tab || "now";
   $app.innerHTML = `<div class="topbar"><button class="nav-btn" data-a="back" aria-label="Back">‹</button><h1>Sports<div class="sub" id="upd"></div></h1>
-    <button class="chip ${S.sportsMode ? "on" : ""}" data-a="mode" title="Sports mode">🏟 Sports mode</button>
     <button class="icon-btn" data-a="search" aria-label="Search">🔍</button></div>
     <div class="page"><div class="chips-bar">
       <button class="chip ${tab === "now" ? "on" : ""}" data-tab="now">▶ Playing now<span class="live-dot"></span></button>
@@ -1222,7 +1243,6 @@ async function renderSports(top) {
     const a = e.target.closest("[data-a]")?.dataset.a;
     if (a === "back") return back();
     if (a === "search") return push({ type: "search" });
-    if (a === "mode") { setSportsMode(!S.sportsMode); return renderSports(top); }
     const t = e.target.closest("[data-tab]");
     if (t) { top.tab = t.dataset.tab; return renderSports(top); }
     const lgb = e.target.closest("[data-lg]");
@@ -1255,11 +1275,6 @@ async function renderSports(top) {
     scores.at = 0;
     renderSports(top).then(() => { if (focused != null) document.querySelector(`[data-game="${focused}"],[data-gk="${focused}"]`)?.focus(); });
   }, S.sportsMode ? 30e3 : 60e3);
-}
-function setSportsMode(on) {
-  S.sportsMode = on;
-  ls.set("sportsMode", on);
-  toast(on ? "Sports mode on: opens on live games and keeps the score on screen" : "Sports mode off");
 }
 let sportsView = [];
 document.addEventListener("contextmenu", async (e) => {
@@ -1323,9 +1338,32 @@ const pinned = {
     const el = document.createElement("div");
     el.className = "pinned";
     el.innerHTML = `<span class="live-dot" style="margin:0"></span>${g.away.logo ? `<img src="${esc(g.away.logo)}" alt="">` : ""}${esc(g.away.abbr)} ${esc(g.away.score)} – ${esc(g.home.score)} ${esc(g.home.abbr)}${g.home.logo ? `<img src="${esc(g.home.logo)}" alt="">` : ""}<span class="clk">${esc(g.detail)}</span>`;
+    // Drag it anywhere; the spot is remembered (as a share of the screen, so it survives rotating).
+    const pos = ls.get("pinPos", null);
+    const place = (x, y) => {
+      const r = el.getBoundingClientRect();
+      el.style.left = Math.max(4, Math.min(innerWidth - r.width - 4, x)) + "px";
+      el.style.top = Math.max(4, Math.min(innerHeight - r.height - 4, y)) + "px";
+      el.style.right = el.style.bottom = "auto"; el.style.transform = "none";
+    };
+    let drag = null, moved = false;
+    el.addEventListener("pointerdown", (e) => { const r = el.getBoundingClientRect(); drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, x0: e.clientX, y0: e.clientY }; moved = false; el.setPointerCapture(e.pointerId); });
+    el.addEventListener("pointermove", (e) => {
+      if (!drag) return;
+      if (!moved && Math.hypot(e.clientX - drag.x0, e.clientY - drag.y0) < 8) return;
+      moved = true; el.classList.add("dragging");
+      place(e.clientX - drag.dx, e.clientY - drag.dy);
+    });
+    const end = () => {
+      if (drag && moved) { const r = el.getBoundingClientRect(); ls.set("pinPos", { x: r.left / innerWidth, y: r.top / innerHeight }); }
+      drag = null; el.classList.remove("dragging");
+    };
+    el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
+    el.addEventListener("click", (e) => { if (moved) { e.stopImmediatePropagation(); moved = false; } }, true);
     el.onclick = () => dialog(`<h3>${esc(g.away.name)} at ${esc(g.home.name)}</h3><div class="dim">${esc(g.detail)}</div>`,
       [["Hide", () => { pinned.hidden = true; el.remove(); }], ["Unpin", () => pinned.stop()], ["▶ Watch", () => watchGame(g), true]]);
     (player.el || document.body).appendChild(el);
+    if (pos) place(pos.x * innerWidth, pos.y * innerHeight);
   },
 };
 
@@ -1348,7 +1386,7 @@ addEventListener("pointerdown", () => { usingKeys = false; document.documentElem
 function navScope() {
   const modal = [...document.querySelectorAll(".dim-back")].pop();
   if (modal) return modal;
-  if (player.el) return player.el;
+  if (player.el && !player.picking) return player.el;
   if (document.querySelector(".drawer")) return document.querySelector(".drawer");
   return $app;
 }
@@ -1420,7 +1458,7 @@ document.addEventListener("keydown", (e) => {
     return back();
   }
   // The player: ▲ ▼ change channel while the buttons are hidden; OK or ◀ ▶ shows them.
-  if (player.el && !document.querySelector(".dim-back")) {
+  if (player.el && !player.picking && !document.querySelector(".dim-back")) {
     const tvKeys = { ChannelUp: "up", PageUp: "up", ChannelDown: "down", PageDown: "down", MediaLast: "last", Backspace: "last", f: "full", g: "guide", m: "multi" };
     if (tvKeys[k]) { e.preventDefault(); return player.key(tvKeys[k]); }
     if (!player.controls) {
