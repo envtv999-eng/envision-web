@@ -1597,7 +1597,11 @@ function parseGame(ev, lg) {
   const comp = ev.competitions?.[0] || {};
   const st = comp.status?.type || ev.status?.type || {};
   const o = comp.odds?.[0];
-  const base = { id: ev.id, lg: lg[0], lgName: lg[1], icon: lg[3], state: st.state, detail: st.shortDetail || st.detail || "", start: Date.parse(ev.date), tbd: comp.timeValid === false,
+  // Playoffs: the round ("West Finals - Game 1", "AFC Wild Card Playoffs") and the series score.
+  const note = comp.notes?.[0]?.headline || "";
+  const ser = playoffSeries(comp.series);
+  const post = ev.season?.type === 3 || ser || /playoff|final|wild card|round of|knockout|bowl|championship|semifinal|quarterfinal|divisional|conference|world series|stanley cup/i.test(note);
+  const base = { round: post ? note : "", series: ser, id: ev.id, lg: lg[0], lgName: lg[1], icon: lg[3], state: st.state, detail: st.shortDetail || st.detail || "", start: Date.parse(ev.date), tbd: comp.timeValid === false,
     tv: (comp.broadcasts || []).flatMap((b) => b.names || []).join(", "),
     odds: o ? { book: o.provider?.name || "", line: o.details || "", ou: o.overUnder ?? "" } : null };
   const two = comp.competitors?.length === 2 && comp.competitors.every((c) => c.homeAway);
@@ -1607,6 +1611,17 @@ function parseGame(ev, lg) {
     return { id: t.team?.id, name: t.team?.shortDisplayName || t.team?.displayName || "", full: t.team?.displayName || "", abbr: t.team?.abbreviation || "", logo: t.team?.logo || "", score: t.score ?? "", rec: t.records?.[0]?.summary || "" };
   };
   return { ...base, away: side("away"), home: side("home") };
+}
+// ESPN "series" (an object on the scoreboard, a list in a game summary) → the playoff series, if any.
+function playoffSeries(x) {
+  const s = (Array.isArray(x) ? x : [x]).find((v) => v?.type === "playoff");
+  if (!s) return null;
+  return { summary: s.summary || "", best: s.totalCompetitions || 0, done: !!s.completed, wins: Object.fromEntries((s.competitors || []).map((c) => [String(c.id), c.wins || 0])) };
+}
+// "OKC leads 3-2 · Best of 7" under a playoff game; also the round when there's room.
+function seriesLine(g) {
+  const sum = g.series?.summary?.replace(/ series/i, "");
+  return [sum, g.series?.best > 1 ? `Best of ${g.series.best}` : ""].filter(Boolean).join(" · ");
 }
 // Today's games in your sports. Screens that refresh (Sports, the guide, the pinned score) share one
 // request at a time, and at most one every 15 seconds.
@@ -1881,10 +1896,16 @@ async function gameDetails(g) {
         ${entries.map((e) => `<tr class="${teams.some((t) => t.team?.id === e.id) ? "us" : ""}"><td>${esc(e.team)}</td>${cols.map((c) => `<td>${esc(e.stats.find((x) => x.abbreviation === c)?.displayValue ?? "")}</td>`).join("")}</tr>`).join("")}</table>`;
     }).join("");
     const odds = oddsHtml(dkPick(sum), live);
+    const ser = playoffSeries(sum.header?.competitions?.[0]?.series) || g.series;
+    const round = sum.header?.gameNote || g.round;
+    const pips = (t) => { const w = ser?.wins[String(t.id)] || 0, need = Math.ceil((ser?.best || 0) / 2); return need ? `<span class="pips">${"●".repeat(Math.min(w, need))}<i>${"○".repeat(Math.max(need - w, 0))}</i></span>` : ""; };
+    const series = ser || round ? `<div class="section-label">🏆 Playoffs</div><div class="series-box">${round ? `<b>${esc(round)}</b>` : ""}
+      ${ser ? `<div class="dim small">${esc(seriesLine({ series: ser }))}${ser.done ? " · Series over" : ""}</div>${g.event ? "" : [g.away, g.home].map((t) => `<div class="kv"><div class="grow">${t.logo ? `<img src="${esc(t.logo)}" alt="" class="mini-logo">` : ""}${esc(t.name)}</div>${pips(t)}<b>${ser.wins[String(t.id)] || 0}</b></div>`).join("")}` : ""}</div>` : "";
     box.innerHTML = `<h3>${esc(gameTitle(g))}</h3>
       <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${st.state === "pre" || !st.state ? whenText(g) : esc(st.shortDetail || st.detail || "")}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
       ${g.event ? "" : `<div class="choices follow">${[g.away, g.home].map((t, i) => { const on = following(g.lg, t.id); return `<button class="chip ${on ? "on" : ""}" data-s="follow:${i}">${on ? "★ Following" : "☆ Follow"} ${esc(t.name)}</button>`; }).join("")}</div>`}
       <div class="game-btns">${st.state === "pre" ? `<button class="btn" data-s="remind">${reminders.hasGame(g) ? "🔔 Reminder set" : "🔔 Remind me"}</button>` : ""}<button class="btn primary" data-s="watch">▶ Watch</button>${canPin(g) && live ? `<button class="btn" data-s="pin">${S.pinned?.id === g.id ? "Unpin score" : "📌 Pin score"}</button>` : ""}</div>
+      ${series}
       ${lines}
       ${odds}
       ${stats ? `<div class="section-label">${st.state === "pre" ? "Season averages" : "Team stats"}</div><table class="tbl cmp"><tr><th>${esc(away.team?.abbreviation || "")}</th><th></th><th>${esc(home.team?.abbreviation || "")}</th></tr>${stats}</table>` : ""}
@@ -1911,7 +1932,8 @@ function gameCard(g, i) {
     const team = (t, o) => `<div class="tm ${g.state === "post" && +t.score < +o.score ? "lose" : ""}">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : ""}<div class="n">${esc(t.name)}<div class="rec">${esc(t.rec)}</div></div><div class="sc">${g.state === "pre" ? "" : esc(t.score)}</div></div>`;
     return team(g.away, g.home) + team(g.home, g.away);
   })();
-  return `<div class="game ${live ? "live" : ""} ${isMine(g) ? "mine" : ""}" tabindex="0" data-game="${i}">${head}${body}
+  const po = g.round || g.series ? `<div class="po">🏆 ${esc(g.round || "Playoffs")}${g.series?.summary ? `<span> · ${esc(g.series.summary.replace(/ series/i, ""))}</span>` : ""}</div>` : "";
+  return `<div class="game ${live ? "live" : ""} ${isMine(g) ? "mine" : ""}" tabindex="0" data-game="${i}">${head}${po}${body}
     ${g.tv ? `<div class="ft">📺 ${esc(g.tv)}</div>` : ""}
     ${g.event || g.state === "post" ? "" : `<div class="ft odds" data-odds="${i}">${oddsLine(g)}</div>`}
     <div class="game-btns">${g.state === "pre"
