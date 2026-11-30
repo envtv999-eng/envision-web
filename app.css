@@ -201,3 +201,14 @@ img { display: block; }
 @media (min-width: 900px) {
   .page { padding-top: .5rem; }
 }
+
+/* Remote and keyboard focus: a blue ring, only when keys are being used. */
+:focus { outline: none; }
+html.keys :focus { outline: 3px solid var(--accent); outline-offset: 2px; }
+html.keys .row:focus, html.keys .drawer .item:focus { background: var(--accent-dim); outline-offset: -3px; }
+html.keys .g-p:focus, html.keys .g-chan:focus { outline-offset: -3px; background: var(--accent-dim); }
+html.keys .game:focus, html.keys .team:focus { border-color: var(--accent); outline: none; }
+html.keys .p-key:focus { background: var(--accent); color: #00131f; outline: none; }
+html.keys .p-key:focus .ic { color: #00131f; }
+html.keys .btn:focus, html.keys .chip:focus, html.keys .nav-btn:focus, html.keys .icon-btn:focus { outline-offset: 1px; }
+button.team { font: inherit; color: inherit; width: 100%; }
