@@ -239,11 +239,30 @@ function render() {
   if (top.type === "settings") return renderSettings(top.section);
   if (top.type === "sports") return renderSports(top);
 }
-window.addEventListener("resize", () => {
+// Turning the phone: sideways shows the guide, upright shows the lists. A group's channel list
+// turns into that group's guide, and back into the list when the phone is upright again.
+function onRotate() {
   const mode = home.guideMode();
-  if (mode !== home.lastMode && !S.stack.length) render();
+  if (mode === home.lastMode || !S.account) return;
   home.lastMode = mode;
-});
+  guide.forced = false;
+  const top = S.stack[S.stack.length - 1];
+  if (mode && top?.type === "channels" && S.stack.length === 1) {
+    guide.cat = top.cat; home.fromList = top.cat;
+    return back(); // popstate draws the guide
+  }
+  if (!mode && !S.stack.length && home.fromList && guide.cat) {
+    home.fromList = null;
+    return push({ type: "channels", cat: guide.cat });
+  }
+  home.fromList = null;
+  if (!S.stack.length) render();
+}
+// Browsers report the new size at different moments after a turn, so check again shortly after.
+const rotateSoon = () => { onRotate(); setTimeout(onRotate, 250); setTimeout(onRotate, 700); };
+window.addEventListener("resize", rotateSoon);
+window.addEventListener("orientationchange", rotateSoon);
+screen.orientation?.addEventListener?.("change", rotateSoon);
 
 // ------------------------------------------------------------------ sign in
 function renderLogin(error = "") {
