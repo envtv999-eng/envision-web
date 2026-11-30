@@ -12,22 +12,22 @@ const $app = document.getElementById("app");
 
 // ------------------------------------------------------------------ small helpers
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const ls = {
-  get(k, d) { try { const v = localStorage.getItem("env." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
-  set(k, v) { try { localStorage.setItem("env." + k, JSON.stringify(v)); } catch { /* full or private */ } },
-  del(k) { try { localStorage.removeItem("env." + k); } catch { /* ignore */ } },
-};
+// Saved values: ls stays on the device, ss lasts until the browser or app is closed.
+const store = (area) => ({
+  get(k, d) { try { const v = window[area].getItem("env." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
+  set(k, v) { try { window[area].setItem("env." + k, JSON.stringify(v)); } catch { /* full or private */ } },
+  del(k) { try { window[area].removeItem("env." + k); } catch { /* ignore */ } },
+});
+const ls = store("localStorage"), ss = store("sessionStorage");
 // The login: kept on this device ("Stay signed in"), or only until the browser or app is closed.
 const login = {
-  get() { try { return ls.get("creds", null) || JSON.parse(sessionStorage.getItem("env.creds")); } catch { return null; } },
+  get: () => ls.get("creds", null) || ss.get("creds", null),
   save(c, stay) {
     ls.set("stayIn", stay);
-    try { sessionStorage.removeItem("env.creds"); } catch { /* ignore */ }
-    if (stay) return ls.set("creds", c);
-    ls.del("creds");
-    try { sessionStorage.setItem("env.creds", JSON.stringify(c)); } catch { /* private mode */ }
+    login.clear();
+    (stay ? ls : ss).set("creds", c);
   },
-  clear() { ls.del("creds"); try { sessionStorage.removeItem("env.creds"); } catch { /* ignore */ } },
+  clear() { ls.del("creds"); ss.del("creds"); },
 };
 const now = () => Date.now();
 const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
@@ -81,27 +81,31 @@ function logoBox(url, name) {
 }
 
 // ------------------------------------------------------------------ state
+// Settings and lists saved on this device (also re-read by "Restart initial setup").
+const savedPrefs = () => ({
+  favs: ls.get("favs", []),             // channel objects
+  hidden: ls.get("hiddenGroups", []),   // group ids the user hid
+  recents: ls.get("recents", []),
+  size: ls.get("size", 100),            // text size, %
+  sportsOn: ls.get("sportsOn", true),   // Sports mode: live games first, sports above the groups, pinnable scores
+  adultPin: ls.get("adultPin", ""),
+  leagues: ls.get("leagues", null),     // null: every sport
+  buffer: ls.get("buffer", "normal"),
+  start: ls.get("start", null),         // start screen: guide · sports · favs · last (unset: Sports when Sports mode is on)
+  saver: ls.get("saver", "off"),        // data saver: off · on · mobile
+  myTeams: ls.get("myTeams", []),       // followed teams: { key: "lg:id", lg, id, name, abbr, logo }
+  groupOrder: ls.get("groupOrder", []), // group ids in the order the user arranged
+  pinned: ls.get("pinned", null),
+  lastGroup: ls.get("lastGroup", null),
+});
 const S = {
   creds: login.get(),
   account: null,
   cats: [],
   byCat: new Map(),         // category id → channels
   all: null,                // every channel (loaded when needed)
-  favs: ls.get("favs", []), // channel objects
-  hidden: ls.get("hiddenGroups", []), // group ids the user hid
-  recents: ls.get("recents", []),
-  size: ls.get("size", 100),  // text size, %
-  sportsOn: ls.get("sportsOn", true), // Sports mode: live games first, sports above the groups, pinnable scores
-  adultPin: ls.get("adultPin", ""),
   adultOpen: false,
-  leagues: ls.get("leagues", null), // null: every sport
-  buffer: ls.get("buffer", "normal"),
-  start: ls.get("start", null),     // start screen: guide · sports · favs · last (unset: Sports when Sports mode is on)
-  saver: ls.get("saver", "off"),      // data saver: off · on · mobile
-  myTeams: ls.get("myTeams", []),     // followed teams: { key: "lg:id", lg, id, name, abbr, logo }
-  groupOrder: ls.get("groupOrder", []), // group ids in the order the user arranged
-  pinned: ls.get("pinned", null),
-  lastGroup: ls.get("lastGroup", null),
+  ...savedPrefs(),
   stack: [],                // screens open over the home screen
   playing: null, previous: null, second: null,
 };
@@ -127,11 +131,14 @@ function openCat(id, then) {
 // Text size: 80–135 %. Everything sized in rem follows (lists, guide, player, settings, buttons);
 // the Order now and Discord pictures are sized in px, so they stay the same.
 const SIZE_MIN = 80, SIZE_MAX = 135;
+// A− 100% A+ (attr: the data attribute the buttons use; cls: extra button class).
+const sizeStepper = (attr, cls = "") => `<div class="stepper"><button class="btn ${cls}" ${attr}="-5" aria-label="Smaller" ${S.size <= SIZE_MIN ? "disabled" : ""}>A−</button><b>${S.size}%</b><button class="btn ${cls}" ${attr}="5" aria-label="Bigger" ${S.size >= SIZE_MAX ? "disabled" : ""}>A+</button></div>`;
 function applySize() {
   S.size = Math.min(SIZE_MAX, Math.max(SIZE_MIN, Math.round(+S.size / 5) * 5 || 100));
   document.documentElement.style.fontSize = (16 * S.size / 100) + "px";
 }
 applySize();
+const setSize = (v) => { S.size = v; applySize(); ls.set("size", S.size); };
 
 // ------------------------------------------------------------------ Xtream API (through the relay)
 async function api(action, params = {}) {
@@ -416,14 +423,13 @@ async function askInstall() {
 function askTextSize() {
   return new Promise((done) => {
     const body = () => `<h3>Text size</h3><div class="dim small" style="margin-bottom:.8rem">Make words and buttons bigger or smaller. You can change it later in Settings → Guide.</div>
-      <div class="stepper size-pick"><button class="btn" data-s="-5" aria-label="Smaller" ${S.size <= SIZE_MIN ? "disabled" : ""}>A−</button><b>${S.size}%</b><button class="btn" data-s="5" aria-label="Bigger" ${S.size >= SIZE_MAX ? "disabled" : ""}>A+</button></div>
+      <div class="size-pick">${sizeStepper("data-s")}</div>
       <div class="size-sample">Tonight: Patriots at Chargers · 8:20 PM</div>
       <div class="game-btns sticky-btns" style="margin-top:1rem">${S.size !== 100 ? `<button class="btn" data-s="reset">100%</button>` : ""}<button class="btn primary" data-s="done">Done</button></div>`;
     const d = sheet(body(), (k) => {
       if (k === "done") return finish();
-      S.size = k === "reset" ? 100 : S.size + +k;
-      applySize(); ls.set("size", S.size);
-      keepPlace(d, k, () => { d.querySelector(".sheet").innerHTML = `<div class="grab"></div>${body()}`; });
+      setSize(k === "reset" ? 100 : S.size + +k);
+      keepPlace(d, k, () => refill(d, body()));
     });
     const finish = onClose(d, done);
     focusSoon(d, "[data-s='done']");
@@ -1116,9 +1122,8 @@ player.build = function () {
 };
 // The first time the player opens in a session (touch screens): how to swipe. Any tap closes it.
 function swipeHint(el) {
-  let seen = false;
-  try { seen = sessionStorage.getItem("env.swipeHint"); sessionStorage.setItem("env.swipeHint", "1"); } catch { /* ignore */ }
-  if (seen || !matchMedia("(pointer: coarse)").matches) return;
+  if (ss.get("swipeHint", false) || !matchMedia("(pointer: coarse)").matches) return;
+  ss.set("swipeHint", true);
   const h = document.createElement("div");
   h.className = "p-hint";
   h.innerHTML = `<b>Swipe to get around</b>
@@ -1512,7 +1517,7 @@ function renderSettings(section, focusSel) {
       <img class="banner" src="order_now.png" alt="Order now: renew your subscription" data-set="order" style="margin:.7rem 0">
       <button class="btn small-btn" data-set="signout">Sign out</button></div>
     <div class="section-label" id="s-guide">Guide</div><div class="card">
-      ${row("Text size", "Words, buttons, the guide and Settings. 100% is normal.", `<div class="stepper"><button class="btn small-btn" data-size="-5" aria-label="Smaller" ${S.size <= SIZE_MIN ? "disabled" : ""}>A−</button><b>${S.size}%</b><button class="btn small-btn" data-size="5" aria-label="Bigger" ${S.size >= SIZE_MAX ? "disabled" : ""}>A+</button></div>`)}
+      ${row("Text size", "Words, buttons, the guide and Settings. 100% is normal.", sizeStepper("data-size", "small-btn"))}
       ${S.size !== 100 ? `<button class="chip" data-size="reset">Back to 100%</button>` : ""}
       ${row("Programme reminders", progReminders().length ? `${plural(progReminders().length, "reminder")} set` : "None set. Tap a show that hasn't started to set one.", progReminders().length ? `<button class="btn small-btn" data-set="clearrem">Clear</button>` : "", 'style="margin-top:.8rem"')}
       ${row("Groups", S.hidden.length ? `${S.cats.length - S.hidden.length} of ${S.cats.length} shown` : "All shown", `<button class="btn small-btn" data-set="groups">Show / hide</button><button class="btn small-btn" data-set="arrange">⇅ Reorder</button>`, 'style="margin-top:.8rem"')}</div>
@@ -1551,7 +1556,7 @@ function renderSettings(section, focusSel) {
     const j = t("jump");
     if (j) return document.getElementById("s-" + j)?.scrollIntoView({ behavior: "smooth" });
     const sz = t("size");
-    if (sz) { S.size = sz === "reset" ? 100 : S.size + +sz; applySize(); setPref("size", S.size); return again("guide", `[data-size="${sz}"]:not([disabled])`); }
+    if (sz) { setSize(sz === "reset" ? 100 : S.size + +sz); return again("guide", `[data-size="${sz}"]:not([disabled])`); }
     const st = t("start");
     if (st) { setPref("start", st); return again("general", `[data-start="${st}"]`); }
     const sv = t("saver");
@@ -1597,12 +1602,21 @@ function renderSettings(section, focusSel) {
 }
 // ---- App: the site's cache, and restarting the first-time setup
 const fmtBytes = (b) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : `${Math.max(1, Math.round(b / 1e3))} KB`);
+// How much this site stores (null when the browser doesn't say).
+const storageUsed = async () => (await navigator.storage?.estimate?.().catch(() => null))?.usage ?? null;
+// The app's saved files and service worker; then a reload that skips every cache.
+async function clearAppCaches(unregister) {
+  try {
+    for (const k of await caches.keys()) await caches.delete(k);
+    for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await (unregister ? r.unregister() : r.update().catch(() => {}));
+  } catch { /* not supported here */ }
+}
+const reloadFresh = () => location.replace(location.pathname + "?v=" + Date.now() + location.hash);
 async function showCacheSize() {
   const el = document.getElementById("cacheSize");
-  const est = await navigator.storage?.estimate?.().catch(() => null);
+  const u = await storageUsed();
   if (!el?.isConnected) return;
-  if (!est || est.usage == null) { el.textContent = "This browser doesn't say how much is stored. Normal is under 5 MB."; return; }
-  const u = est.usage;
+  if (u == null) { el.textContent = "This browser doesn't say how much is stored. Normal is under 5 MB."; return; }
   el.textContent = `${fmtBytes(u)} stored · ${u < 5e6 ? "normal (under 5 MB)" : u < 20e6 ? "a little high (normal is under 5 MB)" : "high: worth cleaning (normal is under 5 MB)"}`;
 }
 // Clean: saved app files (the offline copy), the service worker and everything loaded this visit.
@@ -1611,22 +1625,18 @@ function cleanCache() {
   dialog(`<h3>Clean site cache?</h3><div class="dim">Envision reloads with fresh files. You stay signed in, and favourites and settings stay.<br><br><span class="small">Logos from channel websites are kept by the browser itself: clear those in your browser's settings if needed.</span></div>`,
     [["Cancel", null], ["Clean", async () => {
       toast("Cleaning…");
-      const before = (await navigator.storage?.estimate?.().catch(() => null))?.usage;
-      try {
-        for (const k of await caches.keys()) await caches.delete(k);
-        for (const r of (await navigator.serviceWorker?.getRegistrations?.()) || []) await r.unregister();
-      } catch { /* not supported here */ }
-      try { if (before != null) sessionStorage.setItem("env.cleaned", String(before)); } catch { /* ignore */ }
-      location.replace(location.pathname + "?v=" + Date.now() + location.hash);
+      ss.set("cleaned", await storageUsed());
+      await clearAppCaches(true);
+      reloadFresh();
     }, true]]);
 }
 // After a clean: say how much was freed.
 (async () => {
-  let before = null;
-  try { before = sessionStorage.getItem("env.cleaned"); sessionStorage.removeItem("env.cleaned"); } catch { /* ignore */ }
-  if (before == null) return;
-  const after = (await navigator.storage?.estimate?.().catch(() => null))?.usage;
-  setTimeout(() => toast(after != null && +before > after ? `Cache cleaned · freed ${fmtBytes(+before - after)}` : "Cache cleaned"), 1500);
+  const before = ss.get("cleaned", undefined);
+  if (before === undefined) return;
+  ss.del("cleaned");
+  const after = await storageUsed();
+  setTimeout(() => toast(before != null && after != null && before > after ? `Cache cleaned · freed ${fmtBytes(before - after)}` : "Cache cleaned"), 1500);
 })();
 // What "Restart initial setup" can keep. Start screen and login always stay; everything else not
 // listed (buffer, data saver, picture format, Multiview layout, pinned score, hidden games, full
@@ -1656,7 +1666,7 @@ function restartSetup() {
       return S.adultPin && !keep.pin ? askPin(() => resetSetup(keep)) : resetSetup(keep);
     }
     keep[k] = !keep[k];
-    keepPlace(d, k, () => { d.querySelector(".sheet").innerHTML = `<div class="grab"></div>${body()}`; });
+    keepPlace(d, k, () => refill(d, body()));
   });
   focusSoon(d, ".row");
 }
@@ -1664,13 +1674,7 @@ function resetSetup(keep) {
   for (const [k, , keys] of KEEPS) if (!keep[k]) keys.forEach((x) => ls.del(x));
   RESET_ALWAYS.forEach((x) => ls.del(x));
   ls.del("setup2");
-  // Back to the saved (or first-start) values.
-  Object.assign(S, {
-    favs: ls.get("favs", []), hidden: ls.get("hiddenGroups", []), groupOrder: ls.get("groupOrder", []), recents: ls.get("recents", []),
-    lastGroup: ls.get("lastGroup", null), size: ls.get("size", 100), adultPin: ls.get("adultPin", ""), adultOpen: false,
-    leagues: ls.get("leagues", null), sportsOn: ls.get("sportsOn", true), myTeams: ls.get("myTeams", []),
-    buffer: "normal", saver: "off", stack: [],
-  });
+  Object.assign(S, savedPrefs(), { adultOpen: false, stack: [] }); // back to the kept (or first-start) values
   if (!keep.reminders) reminders.list = [];
   applySize();
   pinned.stop();
@@ -1712,10 +1716,13 @@ function dialog(html, buttons) {
 // sheet, not the screen under it. Closing it any other way takes that step back out quietly.
 let skipPop = 0;
 const openSheet = () => [...document.querySelectorAll(".dim-back")].some((x) => x._popped === false);
+const sheetHtml = (html) => `<div class="grab"></div>${html}`;
+// Redraw a whole sheet's content (same sheet, same history step).
+const refill = (d, html) => { d.querySelector(".sheet").innerHTML = sheetHtml(html); };
 function sheet(html, onPick) {
   const d = document.createElement("div");
   d.className = "dim-back";
-  d.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`;
+  d.innerHTML = `<div class="sheet">${sheetHtml(html)}</div>`;
   document.body.appendChild(d);
   history.pushState({ ...history.state, sheet: true }, "");
   d._popped = false;
@@ -2521,12 +2528,8 @@ async function checkUpdate(manual) {
 }
 async function applyUpdate() {
   toast("Updating…");
-  try {
-    const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
-    await Promise.all(regs.map((r) => r.update().catch(() => {})));
-    for (const k of await caches.keys()) await caches.delete(k);
-  } catch { /* ignore */ }
-  location.replace(location.pathname + "?v=" + Date.now() + location.hash);
+  await clearAppCaches(false);
+  reloadFresh();
 }
 setTimeout(() => checkUpdate(false), 4000);
 setInterval(() => checkUpdate(false), 60 * 60e3);

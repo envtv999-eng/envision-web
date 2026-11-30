@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.1 · 2026-11-30
+- Smoother, leaner app: shared building blocks for settings, text size, caches and updates
+- Text size buttons look and work the same in setup and Settings
+
 ## 4.0 · 2026-11-30
 - Swipe on the player (phones): up for the next channel, down for the one before, right for the guide, left for the last channel
 - Channel name and what's on now at the top of the player in portrait too
