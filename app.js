@@ -746,7 +746,10 @@ function renderSearch() {
       const words = text.split(/\s+/);
       const hit = (s) => { const l = s.toLowerCase(); return words.every((w) => l.includes(w)); };
       // Channel names first, then channels whose guide (loaded so far) mentions it.
-      const byName = all.filter((c) => hit(c.name)).slice(0, 80);
+      // Whole-word matches first ("tsn" finds TSN before SportsNet), then the rest.
+      const wordRe = words.map((w) => new RegExp(`(^|[^a-z0-9])${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`, "i"));
+      const rank = (n) => wordRe.every((re) => re.test(n)) ? 0 : 1;
+      const byName = all.filter((c) => hit(c.name)).sort((x, y) => rank(x.name) - rank(y.name)).slice(0, 80);
       const named = new Set(byName.map((c) => c.id));
       const byShow = all.filter((c) => !named.has(c.id) && (EPG.get(c.id)?.list || []).some((p) => p.end > now() && hit(p.title + " " + p.desc))).slice(0, 60);
       if (q.value.trim().toLowerCase() !== text) return;
