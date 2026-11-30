@@ -394,10 +394,14 @@ async function firstLaunch() {
   if (sm === 1) {
     S.sportsOn = true; ls.set("sportsOn", true);
     S.leagues = []; ls.set("leagues", []); scores.at = 0; // start with none: pick the ones you want
-    return askSports(() => pickTeams(() => push({ type: "sports", tab: "now" }), true));
+    return askSports((skipped) => {
+      if (skipped) return rotateHint();
+      pickTeams(() => push({ type: "sports", tab: "now" }), true);
+    }, true);
   }
   S.sportsOn = false; ls.set("sportsOn", false);
   render();
+  toast("Sports mode is off. Turn it on any time in Settings → Sports.");
   rotateHint();
 }
 
@@ -1668,14 +1672,15 @@ function leagueTeams(lgId) {
 function pickTeams(onDone, first) {
   const lgs = LEAGUES.filter((l) => TEAM_LEAGUES.has(l[0]) && (pickedLeagues().includes(l) || S.myTeams.some((t) => t.lg === l[0])));
   if (!lgs.length) { toast("Pick a sport with teams first (NFL, NBA, NHL…)"); return onDone?.(); }
-  let cur = lgs[0][0], filter = "";
+  let cur = lgs[0][0], filter = "", skippedTeams = false;
   const d = sheet(`<h3>${first ? "Any favourite teams?" : "★ My teams"}</h3>
-    <div class="dim small" style="margin-bottom:.6rem">Tap teams to follow them: their games come first, are highlighted, and get a reminder by themselves.</div>
+    <div class="dim small" style="margin-bottom:.6rem">Tap teams to follow them: their games come first, are highlighted, and get a reminder by themselves.${first ? " You can set and change these later in Settings → Sports → My teams." : ""}</div>
     <div class="chips-bar" id="tlg">${lgs.map((l) => `<button class="chip" data-s="lg:${l[0]}">${l[3]} ${esc(l[1])}</button>`).join("")}</div>
     <label class="search-field small-search">🔍<input id="tq" type="search" placeholder="Find a team" autocomplete="off"></label>
     <div id="tgrid"><div class="empty">Loading teams…</div></div>
-    <div class="game-btns sticky-btns"><span class="small dim grow" id="tcount"></span><button class="btn primary" data-s="done">${first ? "Done" : "Done"}</button></div>`,
+    <div class="game-btns sticky-btns"><span class="small dim grow" id="tcount"></span>${first ? `<button class="btn" data-s="skip">Skip</button>` : ""}<button class="btn primary" data-s="done">Done</button></div>`,
   async (k) => {
+    if (k === "skip") { skippedTeams = true; return finish(); }
     if (k === "done") return finish();
     if (k.startsWith("lg:")) { cur = k.slice(3); filter = ""; d.querySelector("#tq").value = ""; return draw(); }
     if (k.startsWith("t:")) {
@@ -1687,7 +1692,11 @@ function pickTeams(onDone, first) {
       d.querySelector(`[data-s="${k}"]`)?.focus({ preventScroll: true });
     }
   });
-  const finish = onClose(d, () => { render(); onDone?.(); });
+  const finish = onClose(d, () => {
+    render();
+    if (first && (skippedTeams || !S.myTeams.length)) toast("No teams picked. Add them any time in Settings → Sports → My teams.");
+    onDone?.();
+  });
   const draw = async () => {
     d.querySelectorAll("#tlg .chip").forEach((c) => c.classList.toggle("on", c.dataset.s === "lg:" + cur));
     d.querySelector("#tcount").textContent = S.myTeams.length ? `★ ${plural(S.myTeams.length, "team")}` : "";
@@ -1961,14 +1970,16 @@ document.addEventListener("click", (e) => {
   document.querySelector(`.league-picker [data-lg="${id}"]`)?.focus({ preventScroll: true });
 });
 // Pick your sports (first launch).
-function askSports(onDone) {
-  const d = sheet(`<h3>Your sports</h3><div class="dim small" style="margin-bottom:.8rem">Tap the sports you want scores and live games for. Change them any time in Sports.</div>
+// first: the first-launch step, with Skip (skipping also skips picking teams).
+function askSports(onDone, first) {
+  let skipped = false;
+  const d = sheet(`<h3>Your sports</h3><div class="dim small" style="margin-bottom:.8rem">Tap the sports you want scores and live games for. ${first ? "You can set and change these later in Settings → Sports." : "Change them any time in Settings → Sports."}</div>
     ${leaguePickerHtml()}
-    <div class="game-btns" style="margin-top:1rem"><button class="btn primary" data-s="done">Done</button></div>`,
-  (k, close) => { close(); finish(); });
+    <div class="game-btns sticky-btns" style="margin-top:1rem">${first ? `<button class="btn" data-s="skip">Skip</button>` : ""}<button class="btn primary" data-s="done">Done</button></div>`,
+  (k, close) => { skipped = k === "skip"; close(); finish(); });
   onClose(d, () => {
     render();
-    if (S.leagues && !S.leagues.length) toast("No sports picked yet. Add them any time in Sports → ✎ Your sports.");
+    if (skipped || (S.leagues && !S.leagues.length)) { toast("No sports picked. Set them up any time in Settings → Sports."); return first ? onDone?.(true) : onDone?.(); }
     onDone?.();
   });
   const finish = () => d.dispatchEvent(new Event("dismiss"));
