@@ -19,6 +19,15 @@ const ls = {
 };
 const now = () => Date.now();
 const fmtTime = (ms) => new Date(ms).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+// When a game starts: "7:05 PM" today, "Tomorrow 7:05 PM", "Sat Dec 5 · 1:00 PM" later on. Games with
+// no start time yet (ESPN "TBD") show their date and "Time TBD".
+function whenText(g) {
+  const u = new Date(g.start), day = (x) => new Date(x).toDateString();
+  const d = g.tbd ? new Date(u.getUTCFullYear(), u.getUTCMonth(), u.getUTCDate(), 12) : u; // TBD dates are only a day
+  const date = day(d) === day(Date.now()) ? "" : day(d) === day(Date.now() + 864e5) ? "Tomorrow" : d.toLocaleDateString([], { weekday: "short", month: "short", day: "numeric" });
+  const time = g.tbd ? "Time TBD" : fmtTime(g.start);
+  return date ? `${date} · ${time}` : time;
+}
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function toast(msg) {
   const t = document.getElementById("toast");
@@ -644,8 +653,9 @@ const reminders = {
   // A game card's 🔔: at the start it finds the best channel showing the game and switches to it.
   toggleGame(g, after) {
     const k = "game:" + g.id;
+    if (g.tbd && !reminders.hasGame(g)) return toast("No start time yet. Set a reminder once it's announced");
     if (reminders.hasGame(g)) { reminders.remove(k); toast("Reminder removed"); after?.(); }
-    else reminders.set(reminders.forGame(g), () => { toast(`🔔 Will switch to ${gameTitle(g)} at ${fmtTime(g.start)}`); after?.(); });
+    else reminders.set(reminders.forGame(g), () => { toast(`🔔 Will switch to ${gameTitle(g)} at ${whenText(g)}`); after?.(); });
   },
   forGame: (g) => ({ k: "game:" + g.id, start: g.start, title: gameTitle(g), game: g }),
   clash: (r) => reminders.list.filter((x) => x.start === r.start && x.k !== r.k),
@@ -1376,7 +1386,7 @@ function renderSearch() {
         const games = (await loadScores().catch(() => [])).filter((g) => hit(g.event || `${g.away.full} ${g.away.name} ${g.home.full} ${g.home.name} ${g.lgName}`));
         if (q.value.trim().toLowerCase() !== text || !games.length) return;
         searchGames = games;
-        res.insertAdjacentHTML("afterbegin", `<div class="section-label">Games</div><div class="list">${games.slice(0, 8).map((g, i) => `<div class="row" data-sg="${i}"><div class="badge">${g.icon}</div><div class="grow"><div class="title">${esc(gameTitle(g))}</div><div class="meta">${g.state === "in" ? `<span class="pill">LIVE</span>${esc(g.detail)}` : g.state === "pre" ? fmtTime(g.start) : esc(g.detail)} · ${esc(g.lgName)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>`);
+        res.insertAdjacentHTML("afterbegin", `<div class="section-label">Games</div><div class="list">${games.slice(0, 8).map((g, i) => `<div class="row" data-sg="${i}"><div class="badge">${g.icon}</div><div class="grow"><div class="title">${esc(gameTitle(g))}</div><div class="meta">${g.state === "in" ? `<span class="pill">LIVE</span>${esc(g.detail)}` : g.state === "pre" ? whenText(g) : esc(g.detail)} · ${esc(g.lgName)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>`);
       }
     }, 250);
   };
@@ -1587,7 +1597,7 @@ function parseGame(ev, lg) {
   const comp = ev.competitions?.[0] || {};
   const st = comp.status?.type || ev.status?.type || {};
   const o = comp.odds?.[0];
-  const base = { id: ev.id, lg: lg[0], lgName: lg[1], icon: lg[3], state: st.state, detail: st.shortDetail || st.detail || "", start: Date.parse(ev.date),
+  const base = { id: ev.id, lg: lg[0], lgName: lg[1], icon: lg[3], state: st.state, detail: st.shortDetail || st.detail || "", start: Date.parse(ev.date), tbd: comp.timeValid === false,
     tv: (comp.broadcasts || []).flatMap((b) => b.names || []).join(", "),
     odds: o ? { book: o.provider?.name || "", line: o.details || "", ou: o.overUnder ?? "" } : null };
   const two = comp.competitors?.length === 2 && comp.competitors.every((c) => c.homeAway);
@@ -1681,14 +1691,14 @@ function pickTeams(onDone, first) {
 function autoRemind(games) {
   const done = new Set(ls.get("autoRem", []));
   // Your own reminders win: a team game that clashes with one is left alone (no prompt).
-  const fresh = games.filter((g) => g.state === "pre" && g.start > now() && isMine(g) && !done.has(g.id));
+  const fresh = games.filter((g) => g.state === "pre" && !g.tbd && g.start > now() && isMine(g) && !done.has(g.id));
   fresh.forEach((g) => done.add(g.id));
   ls.set("autoRem", [...done].slice(-300));
   const add = fresh.filter((g) => !reminders.hasGame(g) && !reminders.clash(reminders.forGame(g)).length);
   add.forEach((g) => reminders.list.push(reminders.forGame(g)));
   ls.set("reminders", reminders.list);
   if (!add.length) return;
-  toast(add.length === 1 ? `🔔 Reminder set: ${gameTitle(add[0])} at ${fmtTime(add[0].start)}` : `🔔 Reminders set for ${add.length} of your teams' games`);
+  toast(add.length === 1 ? `🔔 Reminder set: ${gameTitle(add[0])}, ${whenText(add[0])}` : `🔔 Reminders set for ${add.length} of your teams' games`);
 }
 const sortGames = (list) => [...list].sort((a, b) => (isMine(b) - isMine(a)) || (STATE_ORDER[a.state] ?? 3) - (STATE_ORDER[b.state] ?? 3) || a.start - b.start);
 // Clicks on game cards (Sports page and the Sports strip on the groups screen).
@@ -1872,7 +1882,7 @@ async function gameDetails(g) {
     }).join("");
     const odds = oddsHtml(dkPick(sum), live);
     box.innerHTML = `<h3>${esc(gameTitle(g))}</h3>
-      <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${esc(st.shortDetail || st.detail || "")}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
+      <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${st.state === "pre" || !st.state ? whenText(g) : esc(st.shortDetail || st.detail || "")}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
       ${g.event ? "" : `<div class="choices follow">${[g.away, g.home].map((t, i) => { const on = following(g.lg, t.id); return `<button class="chip ${on ? "on" : ""}" data-s="follow:${i}">${on ? "★ Following" : "☆ Follow"} ${esc(t.name)}</button>`; }).join("")}</div>`}
       <div class="game-btns">${st.state === "pre" ? `<button class="btn" data-s="remind">${reminders.hasGame(g) ? "🔔 Reminder set" : "🔔 Remind me"}</button>` : ""}<button class="btn primary" data-s="watch">▶ Watch</button>${canPin(g) && live ? `<button class="btn" data-s="pin">${S.pinned?.id === g.id ? "Unpin score" : "📌 Pin score"}</button>` : ""}</div>
       ${lines}
@@ -1895,7 +1905,7 @@ async function gameDetails(g) {
 const canPin = (g) => S.sportsOn && g && !g.event && g.state !== "post";
 function gameCard(g, i) {
   const live = g.state === "in";
-  const when = g.state === "pre" ? fmtTime(g.start) : esc(g.detail);
+  const when = g.state === "pre" ? whenText(g) : esc(g.detail);
   const head = `<div class="hd"><span>${isMine(g) ? '<span class="accent">★</span> ' : ""}${g.icon} ${esc(g.lgName.toUpperCase())}</span><span class="${live ? "st" : ""}">${live ? '<span class="pill">LIVE</span>' : ""}${when}</span></div>`;
   const body = g.event ? `<div class="tm"><div class="n" style="font-size:1.05rem">${esc(g.event)}</div></div>` : (() => {
     const team = (t, o) => `<div class="tm ${g.state === "post" && +t.score < +o.score ? "lose" : ""}">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : ""}<div class="n">${esc(t.name)}<div class="rec">${esc(t.rec)}</div></div><div class="sc">${g.state === "pre" ? "" : esc(t.score)}</div></div>`;
