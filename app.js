@@ -623,21 +623,29 @@ const reminders = {
   has(c, p) { return reminders.list.some((r) => r.k === reminders.key(c, p)); },
   hasGame(g) { return reminders.list.some((r) => r.k === "game:" + g.id); },
   // A game card's 🔔: at the start it finds the best channel showing the game and switches to it.
-  toggleGame(g) {
+  toggleGame(g, after) {
     const k = "game:" + g.id;
-    if (reminders.hasGame(g)) { reminders.list = reminders.list.filter((r) => r.k !== k); toast("Reminder removed"); ls.set("reminders", reminders.list); }
-    else { reminders.add(g); toast(`🔔 Will switch to ${gameTitle(g)} at ${fmtTime(g.start)}`); }
+    if (reminders.hasGame(g)) { reminders.remove(k); toast("Reminder removed"); after?.(); }
+    else reminders.set(reminders.forGame(g), () => { toast(`🔔 Will switch to ${gameTitle(g)} at ${fmtTime(g.start)}`); after?.(); });
   },
-  add(g) {
-    reminders.list.push({ k: "game:" + g.id, start: g.start, title: gameTitle(g), game: g });
-    ls.set("reminders", reminders.list);
+  forGame: (g) => ({ k: "game:" + g.id, start: g.start, title: gameTitle(g), game: g }),
+  clash: (r) => reminders.list.filter((x) => x.start === r.start && x.k !== r.k),
+  remove(k) { reminders.list = reminders.list.filter((r) => r.k !== k); ls.set("reminders", reminders.list); },
+  // Adds a reminder. Another one already set for the same start time? Ask which to keep.
+  set(r, done) {
+    const save = () => { reminders.list = [...reminders.list.filter((x) => x.start !== r.start), r]; ls.set("reminders", reminders.list); done?.(); };
+    const old = reminders.clash(r);
+    if (!old.length) return save();
+    dialog(`<h3>🔔 Reminder clash</h3><div class="dim">At ${fmtTime(r.start)} you already have a reminder for:</div>
+      <div style="margin:.6rem 0"><b>${old.map((x) => esc(x.title) + (x.chan ? ` <span class="dim small">· ${esc(x.chan.name)}</span>` : "")).join("<br>")}</b></div>
+      <div class="dim">Replace it with <b>${esc(r.title)}</b>?</div>`,
+      [["Don't set this reminder", () => toast("Kept your current reminder")], ["Replace", save, true]]);
   },
   toggle(c, p) {
     const k = reminders.key(c, p);
-    if (reminders.has(c, p)) { reminders.list = reminders.list.filter((r) => r.k !== k); toast("Reminder removed"); }
-    else { reminders.list.push({ k, start: p.start, title: p.title, chan: { id: c.id, name: c.name, logo: c.logo, cat: c.cat } }); toast(`🔔 Will switch to ${c.name} at ${fmtTime(p.start)}`); }
-    ls.set("reminders", reminders.list);
-    guide.redrawRows();
+    if (reminders.has(c, p)) { reminders.remove(k); toast("Reminder removed"); return guide.redrawRows(); }
+    reminders.set({ k, start: p.start, title: p.title, chan: { id: c.id, name: c.name, logo: c.logo, cat: c.cat } },
+      () => { toast(`🔔 Will switch to ${c.name} at ${fmtTime(p.start)}`); guide.redrawRows(); });
   },
   check() {
     // Game reminders belong to Sports mode: with it off they don't go off.
@@ -1653,11 +1661,15 @@ function pickTeams(onDone, first) {
 // Reminders for my teams' upcoming games, once each (if you remove one, it stays removed).
 function autoRemind(games) {
   const done = new Set(ls.get("autoRem", []));
+  // Your own reminders win: a team game that clashes with one is left alone (no prompt).
   const fresh = games.filter((g) => g.state === "pre" && g.start > now() && isMine(g) && !done.has(g.id));
-  if (!fresh.length) return;
-  for (const g of fresh) { if (!reminders.hasGame(g)) reminders.add(g); done.add(g.id); }
+  fresh.forEach((g) => done.add(g.id));
   ls.set("autoRem", [...done].slice(-300));
-  toast(fresh.length === 1 ? `🔔 Reminder set: ${gameTitle(fresh[0])} at ${fmtTime(fresh[0].start)}` : `🔔 Reminders set for ${fresh.length} of your teams' games`);
+  const add = fresh.filter((g) => !reminders.hasGame(g) && !reminders.clash(reminders.forGame(g)).length);
+  add.forEach((g) => reminders.list.push(reminders.forGame(g)));
+  ls.set("reminders", reminders.list);
+  if (!add.length) return;
+  toast(add.length === 1 ? `🔔 Reminder set: ${gameTitle(add[0])} at ${fmtTime(add[0].start)}` : `🔔 Reminders set for ${add.length} of your teams' games`);
 }
 const sortGames = (list) => [...list].sort((a, b) => (isMine(b) - isMine(a)) || (STATE_ORDER[a.state] ?? 3) - (STATE_ORDER[b.state] ?? 3) || a.start - b.start);
 // Clicks on game cards (Sports page and the Sports strip on the groups screen).
@@ -1668,7 +1680,7 @@ async function onGameClick(e, refresh) {
     if (k === "watch") return watchGame(g), true;
     if (k === "feeds") return gameFeeds(g, await feedsFor(g).catch(() => [])), true;
     if (k === "pin") { pinned.toggle(g); refresh(); return true; }
-    if (k === "remind") { reminders.toggleGame(g); refresh(); return true; }
+    if (k === "remind") { reminders.toggleGame(g, refresh); return true; }
     if (k === "stats") return gameDetails(g), true;
   }
   const card = e.target.closest("[data-game]");
@@ -1800,7 +1812,7 @@ function oddsHtml(p, live) {
 async function gameDetails(g) {
   const d = sheet(`<div id="gd"><h3>${esc(gameTitle(g))}</h3><div class="empty">Loading…</div></div>`, (k, close) => {
     if (k === "watch") { close(); return watchGame(g); }
-    if (k === "remind") { reminders.toggleGame(g); return draw(); }
+    if (k === "remind") { reminders.toggleGame(g, draw); return; }
     if (k === "pin") { pinned.toggle(g); return draw(); }
     if (k.startsWith("follow:")) { toggleTeam(g.lg, k.endsWith("0") ? g.away : g.home); return draw(); }
   });

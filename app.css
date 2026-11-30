@@ -91,7 +91,7 @@ img { display: block; }
 .g-times .corner { position: sticky; left: 0; z-index: 4; width: var(--chan); flex: none; background: var(--bg); }
 .g-times .t { width: var(--slot); flex: none; font-size: .85rem; color: var(--dim); padding: .55rem .5rem 0; border-left: 1px solid var(--line); }
 .g-row { display: flex; height: var(--row); margin-bottom: .25rem; }
-.g-chan { position: sticky; left: 0; z-index: 2; width: var(--chan); flex: none; display: flex; align-items: center; gap: .45rem; padding: 0 .4rem; margin-right: .25rem; background: var(--panel); border-radius: .8rem; cursor: pointer; box-shadow: .3rem 0 0 var(--bg); }
+.g-chan { position: sticky; left: 0; z-index: 2; width: var(--chan); flex: none; display: flex; align-items: center; gap: .45rem; padding: 0 .4rem; margin-right: .25rem; background: var(--panel); border-radius: 0 .8rem .8rem 0; cursor: pointer; box-shadow: .3rem 0 0 var(--bg); }
 .g-chan .logo-box { width: 2.6rem; height: 2rem; background: none; }
 .g-chan .nm { font-size: .82rem; font-weight: 600; line-height: 1.15; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .g-progs { position: relative; flex: none; }
