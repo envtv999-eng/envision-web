@@ -546,15 +546,14 @@ function makeReorderable(list, onChange, onDone) {
   bar.querySelector("[data-done]").onclick = (e) => { e.stopPropagation(); onDone(); };
   setTimeout(() => usingKeys && list.querySelector("[data-mv]")?.focus(), 0);
 }
-function reorderGroups() {
-  const list = document.getElementById("grows");
+function reorderGroups(list = document.getElementById("grows"), done = () => render()) {
   if (!list || list.classList.contains("reordering")) return;
   makeReorderable(list, (keys) => {
     // Keep hidden groups' places too: arranged ones first, in the new order, then the rest.
     const rest = S.groupOrder.filter((id) => !keys.includes(id));
     S.groupOrder = [...keys, ...rest];
     ls.set("groupOrder", S.groupOrder);
-  }, () => render());
+  }, done);
 }
 function reorderFavs() {
   const box = document.getElementById("chs");
@@ -731,7 +730,8 @@ const guide = {
   drawerHtml() {
     return `<div class="drawer-back" data-a="closedrawer"></div><div class="drawer">
       ${player.picking ? `<div class="tools"><span class="pick-note">Screen 2 · pick a group</span></div>` : `<div class="tools"><img class="brand" src="header_logo.png" alt="Envision"><span class="spacer"></span><button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>`}
-      ${groupRows().filter((g) => !(player.picking && g.id === SPORTS)).map((g) => `<div class="item ${g.id === guide.cat ? "on" : ""}" data-g="${esc(g.id)}">${g.id === SPORTS || g.id === FAV || g.id === REC ? esc(g.icon) + " " : ""}${esc(g.name)}${g.adult ? " 🔒" : ""}</div>`).join("")}</div>`;
+      ${player.picking ? "" : `<div class="drawer-sub"><span class="section-label" style="margin:0">Groups</span><button class="chip small-chip" data-a="reorder">⇅ Reorder</button></div>`}
+      <div id="dgroups">${groupRows().filter((g) => !(player.picking && g.id === SPORTS)).map((g) => `<div class="item ${g.id === guide.cat ? "on" : ""}" data-g="${esc(g.id)}" ${g.id !== SPORTS && g.id !== FAV && g.id !== REC ? `data-key="${esc(g.id)}"` : ""}>${g.id === SPORTS || g.id === FAV || g.id === REC ? esc(g.icon) + " " : ""}${esc(g.name)}${g.adult ? " 🔒" : ""}</div>`).join("")}</div></div>`;
   },
   async fill(cat) {
     let list;
@@ -795,6 +795,8 @@ const guide = {
   },
   onClick(e) {
     const t = e.target;
+    if (t.closest("[data-a=reorder]")) return reorderGroups(document.getElementById("dgroups"));
+    if (t.closest(".reordering")) return;
     const g = t.closest("[data-g]");
     if (g) {
       const id = g.dataset.g;
@@ -1379,7 +1381,7 @@ function renderSettings(section) {
       <div class="set-row"><div class="grow"><div class="t">Text size</div><div class="h">Words, buttons, the guide and Settings. 100% is normal.</div></div>
         <div class="stepper"><button class="btn small-btn" data-size="-5" aria-label="Smaller" ${S.size <= SIZE_MIN ? "disabled" : ""}>A−</button><b id="sizeVal">${S.size}%</b><button class="btn small-btn" data-size="5" aria-label="Bigger" ${S.size >= SIZE_MAX ? "disabled" : ""}>A+</button></div></div>
       ${S.size !== 100 ? `<button class="chip" data-size="reset">Back to 100%</button>` : ""}
-      <div class="set-row" style="margin-top:.8rem"><div class="grow"><div class="t">Groups</div><div class="h">${S.hidden.length ? `${S.cats.length - S.hidden.length} of ${S.cats.length} shown` : "All shown"}</div></div><button class="btn small-btn" data-set="groups">Choose</button></div></div>
+      <div class="set-row" style="margin-top:.8rem"><div class="grow"><div class="t">Groups</div><div class="h">${S.hidden.length ? `${S.cats.length - S.hidden.length} of ${S.cats.length} shown` : "All shown"}</div></div><button class="btn small-btn" data-set="groups">Show / hide</button><button class="btn small-btn" data-set="arrange">⇅ Reorder</button></div></div>
     <div class="section-label" id="s-adult">Adult content</div><div class="card">
       <div class="set-row"><div class="grow"><div class="t">Adult groups</div><div class="h">${S.adultPin ? "Shown with 🔒. Opening one asks for your PIN." : "Hidden. Set a PIN to show them, locked."}</div></div>
       <button class="btn small-btn" data-set="pin">${S.adultPin ? "Remove PIN" : "Set a PIN"}</button></div></div>
@@ -1419,6 +1421,10 @@ function renderSettings(section) {
     if (k === "discord") return window.open(CFG.DISCORD_URL, "_blank", "noopener");
     if (k === "leagues") return push({ type: "sports", tab: "pick" });
     if (k === "groups") return pickGroups(() => renderSettings("guide"));
+    if (k === "arrange") {
+      const d = sheet(`<h3>Reorder groups</h3><div class="list" id="sgroups">${orderedCats().filter((c) => (!isAdultCat(c) || S.adultPin) && !S.hidden.includes(c.category_id)).map((c) => `<div class="row" data-key="${esc(c.category_id)}"><div class="grow"><div class="title">${esc(c.category_name)}</div></div></div>`).join("")}</div>`, () => {});
+      return reorderGroups(d.querySelector("#sgroups"), () => d.remove());
+    }
     const stc = e.target.closest("[data-start]");
     if (stc) { S.start = stc.dataset.start; ls.set("start", S.start); return renderSettings("general"); }
     const sv = e.target.closest("[data-saver]");

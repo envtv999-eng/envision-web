@@ -306,3 +306,8 @@ html { scroll-padding-top: 5rem; scroll-padding-bottom: 1rem; }
 .team-chip img { width: 1.3rem; height: 1.3rem; object-fit: contain; }
 .g-p .gscore { color: var(--live); font-weight: 700; }
 .g-p.now .tm .gscore { color: #ff6b77; }
+.drawer-sub { display: flex; align-items: center; justify-content: space-between; padding: .4rem .5rem .3rem .9rem; }
+.reordering .item { display: flex; align-items: center; gap: .4rem; cursor: default; }
+.reordering .item .mv { margin-left: auto; }
+.drawer .reorder-bar { top: 0; margin: .3rem .2rem; }
+.sheet .reorder-bar { top: -1px; }
