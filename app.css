@@ -6,7 +6,7 @@
   --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html { font-size: 16px; background: var(--bg); }
+html { font-size: 16px; background: var(--bg); scroll-padding-top: 5rem; scroll-padding-bottom: 1rem; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 400 1rem/1.35 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overscroll-behavior: none; }
 button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; padding: 0; }
 input { font: inherit; color: inherit; }
@@ -205,7 +205,6 @@ img { display: block; }
 .kv { display: flex; gap: 1rem; padding: .35rem 0; }
 .kv .k { color: var(--dim); width: 8rem; flex: none; }
 .kv .grow { flex: 1; }
-.app-card { cursor: pointer; }
 .chips-bar { display: flex; gap: .45rem; overflow-x: auto; padding: .3rem .1rem .6rem; scrollbar-width: none; }
 .chips-bar::-webkit-scrollbar { display: none; }
 
@@ -287,9 +286,6 @@ html.keys .btn:focus, html.keys .chip:focus, html.keys .nav-btn:focus, html.keys
 .stepper { display: flex; align-items: center; gap: .5rem; }
 .stepper b { min-width: 3.4rem; text-align: center; }
 .game .ft.odds:empty { display: none; }
-html { scroll-padding-top: 5rem; scroll-padding-bottom: 1rem; }
-.set-row.wrap { flex-wrap: wrap; }
-.set-row.wrap .choices { width: 100%; }
 /* Arranging lists */
 .small-chip { min-height: 2rem; font-size: .82rem; padding: 0 .8rem; }
 .sec-head.plain { cursor: default; margin-top: 1rem; }
