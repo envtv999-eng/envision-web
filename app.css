@@ -307,3 +307,6 @@ html.keys .btn:focus, html.keys .chip:focus, html.keys .nav-btn:focus, html.keys
 .reordering .item .mv { margin-left: auto; }
 .drawer .reorder-bar { top: 0; margin: .3rem .2rem; }
 .sheet .reorder-bar { top: -1px; }
+.team img { width: 2.4rem; height: 2.4rem; object-fit: contain; margin: 0 auto .35rem; }
+.small-search { min-height: 2.4rem; margin: .2rem 0 .6rem; }
+.sticky-btns .grow { flex: 1; align-self: center; }

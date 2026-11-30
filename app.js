@@ -366,7 +366,7 @@ async function firstLaunch() {
   if (sm === 1) {
     S.sportsOn = true; ls.set("sportsOn", true);
     S.leagues = []; ls.set("leagues", []); scores.at = 0; // start with none: pick the ones you want
-    return askSports(() => push({ type: "sports", tab: "now" }));
+    return askSports(() => pickTeams(() => push({ type: "sports", tab: "now" }), true));
   }
   S.sportsOn = false; ls.set("sportsOn", false);
   render();
@@ -1399,7 +1399,7 @@ function renderSettings(section, focusSel) {
       ${row("Sports mode", "Live games and scores, your sports above the groups, scores in the guide, odds, game reminders and pinned scores. Off hides all of it.", sw(S.sportsOn, "sports"))}
       ${S.sportsOn ? `
       ${row("Your sports", esc(pickedLeagues().map((l) => l[1]).join(", ") || "None"), `<button class="btn small-btn" data-set="leagues">Edit</button>`)}
-      ${row("★ My teams", S.myTeams.length ? esc(S.myTeams.map((t) => t.name).join(", ")) : "None yet. Follow a team from any game's 📊 Stats.", S.myTeams.length ? `<button class="btn small-btn" data-set="leagues">Manage</button>` : "")}
+      ${row("★ My teams", S.myTeams.length ? esc(S.myTeams.map((t) => t.name).join(", ")) : "None yet. Pick the teams you follow.", `<button class="btn small-btn" data-set="teams">Edit</button>`)}
       ${ls.get("pinPos", null) ? row("Pinned score", "You moved it. Put it back in its usual place.", `<button class="btn small-btn" data-set="pinpos">Reset</button>`) : ""}` : ""}</div>
     <div class="section-label" id="s-community">Community</div><div class="card">
       <img class="banner" src="discord_join.png" alt="Join us on Discord" data-set="discord">
@@ -1434,6 +1434,7 @@ function renderSettings(section, focusSel) {
     if (k === "order") return window.open(CFG.RENEW_URL, "_blank", "noopener");
     if (k === "discord") return window.open(CFG.DISCORD_URL, "_blank", "noopener");
     if (k === "leagues") return push({ type: "sports", tab: "pick" });
+    if (k === "teams") return pickTeams(() => again("sports", "[data-set=teams]"));
     if (k === "groups") return pickGroups(() => again("guide", "[data-set=groups]"));
     if (k === "arrange") {
       const d = sheet(`<h3>Reorder groups</h3><div class="list" id="sgroups">${orderedCats().filter((c) => (!isAdultCat(c) || S.adultPin) && !S.hidden.includes(c.category_id)).map((c) => `<div class="row" data-key="${esc(c.category_id)}"><div class="grow"><div class="title">${esc(c.category_name)}</div></div></div>`).join("")}</div>`);
@@ -1531,17 +1532,20 @@ function askPin(onOk) {
 // Sports mode: you pick sports (leagues) and can follow teams. Live games, scores in the guide, odds,
 // game reminders and a pinned score all come from here, and all of it is off when Sports mode is off.
 // [id, name, ESPN path, icon, The Odds API key]
-const LEAGUES = [
-  ["nfl", "NFL", "football/nfl", "🏈", "americanfootball_nfl"], ["cfb", "College Football", "football/college-football", "🏈", "americanfootball_ncaaf"],
-  ["nba", "NBA", "basketball/nba", "🏀", "basketball_nba"], ["wnba", "WNBA", "basketball/wnba", "🏀", "basketball_wnba"],
+const LEAGUES = [ // most popular in North America first
+  ["nfl", "NFL", "football/nfl", "🏈", "americanfootball_nfl"], ["nba", "NBA", "basketball/nba", "🏀", "basketball_nba"],
+  ["mlb", "MLB", "baseball/mlb", "⚾", "baseball_mlb"], ["nhl", "NHL", "hockey/nhl", "🏒", "icehockey_nhl"],
+  ["cfb", "College Football", "football/college-football", "🏈", "americanfootball_ncaaf"],
   ["cbb", "College Basketball", "basketball/mens-college-basketball", "🏀", "basketball_ncaab"],
-  ["nhl", "NHL", "hockey/nhl", "🏒", "icehockey_nhl"], ["mlb", "MLB", "baseball/mlb", "⚾", "baseball_mlb"],
-  ["mls", "MLS", "soccer/usa.1", "⚽", "soccer_usa_mls"], ["epl", "Premier League", "soccer/eng.1", "⚽", "soccer_epl"],
-  ["ucl", "Champions League", "soccer/uefa.champions", "⚽", "soccer_uefa_champs_league"], ["laliga", "La Liga", "soccer/esp.1", "⚽", "soccer_spain_la_liga"],
-  ["seriea", "Serie A", "soccer/ita.1", "⚽", "soccer_italy_serie_a"], ["bund", "Bundesliga", "soccer/ger.1", "⚽", "soccer_germany_bundesliga"],
-  ["ufc", "UFC", "mma/ufc", "🥊"], ["f1", "Formula 1", "racing/f1", "🏁"], ["nascar", "NASCAR", "racing/nascar-premier", "🏁"],
-  ["pga", "PGA Tour", "golf/pga", "⛳"],
+  ["ufc", "UFC", "mma/ufc", "🥊"], ["mls", "MLS", "soccer/usa.1", "⚽", "soccer_usa_mls"],
+  ["epl", "Premier League", "soccer/eng.1", "⚽", "soccer_epl"], ["nascar", "NASCAR", "racing/nascar-premier", "🏁"],
+  ["pga", "PGA Tour", "golf/pga", "⛳"], ["wnba", "WNBA", "basketball/wnba", "🏀", "basketball_wnba"],
+  ["f1", "Formula 1", "racing/f1", "🏁"], ["ucl", "Champions League", "soccer/uefa.champions", "⚽", "soccer_uefa_champs_league"],
+  ["laliga", "La Liga", "soccer/esp.1", "⚽", "soccer_spain_la_liga"], ["seriea", "Serie A", "soccer/ita.1", "⚽", "soccer_italy_serie_a"],
+  ["bund", "Bundesliga", "soccer/ger.1", "⚽", "soccer_germany_bundesliga"],
 ];
+// Leagues made of teams (not UFC, racing or golf), so they have teams to follow.
+const TEAM_LEAGUES = new Set(["nfl", "nba", "mlb", "nhl", "cfb", "cbb", "mls", "epl", "wnba", "ucl", "laliga", "seriea", "bund"]);
 const leagueOf = (g) => LEAGUES.find((l) => l[0] === g.lg);
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/";
 const pickedLeagues = () => LEAGUES.filter((l) => !S.leagues || S.leagues.includes(l[0]));
@@ -1585,15 +1589,66 @@ function loadScores(force) {
 const gameTitle = (g) => g.event || `${g.away.name} at ${g.home.name}`;
 const STATE_ORDER = { in: 0, pre: 1, post: 2 };
 // ---- My teams: followed teams' games come first, are highlighted, and get a reminder by themselves.
-const teamKey = (g, t) => `${g.lg}:${t.id}`;
-const isMine = (g) => !g.event && S.myTeams.some((t) => t.key === teamKey(g, g.home) || t.key === teamKey(g, g.away));
-function toggleTeam(g, t) {
-  const key = teamKey(g, t);
-  const had = S.myTeams.some((x) => x.key === key);
-  S.myTeams = had ? S.myTeams.filter((x) => x.key !== key) : [...S.myTeams, { key, lg: g.lg, id: t.id, name: t.full || t.name, abbr: t.abbr, logo: t.logo }];
+const following = (lg, id) => S.myTeams.some((x) => x.key === `${lg}:${id}`);
+const isMine = (g) => !g.event && (following(g.lg, g.home.id) || following(g.lg, g.away.id));
+// Follow or stop following a team (t: { id, name, full, abbr, logo }).
+function toggleTeam(lg, t, quiet) {
+  const key = `${lg}:${t.id}`, had = following(lg, t.id);
+  S.myTeams = had ? S.myTeams.filter((x) => x.key !== key) : [...S.myTeams, { key, lg, id: t.id, name: t.full || t.name, abbr: t.abbr, logo: t.logo }];
   ls.set("myTeams", S.myTeams);
-  toast(had ? `Stopped following ${t.name}` : `★ Following ${t.name}: their games come first and get a reminder`);
+  if (!quiet) toast(had ? `Stopped following ${t.name}` : `★ Following ${t.name}: their games come first and get a reminder`);
   if (!had) autoRemind(scores.games);
+}
+// Every team in a league (ESPN), kept for the session.
+const teamsCache = new Map();
+function leagueTeams(lgId) {
+  if (!teamsCache.has(lgId)) {
+    const lg = LEAGUES.find((l) => l[0] === lgId);
+    teamsCache.set(lgId, espn(`${lg[2]}/teams?limit=1000`).then((d) => (d.sports?.[0]?.leagues?.[0]?.teams || []).map(({ team: t }) => ({
+      id: t.id, name: t.shortDisplayName || t.displayName || t.name, full: t.displayName || t.name, abbr: t.abbreviation || "", logo: t.logos?.[0]?.href || "",
+    })).sort((a, b) => a.full.localeCompare(b.full))).catch((e) => { teamsCache.delete(lgId); throw e; }));
+  }
+  return teamsCache.get(lgId);
+}
+// ★ My teams: pick teams league by league (your sports first, in the same popularity order).
+function pickTeams(onDone, first) {
+  const lgs = LEAGUES.filter((l) => TEAM_LEAGUES.has(l[0]) && (pickedLeagues().includes(l) || S.myTeams.some((t) => t.lg === l[0])));
+  if (!lgs.length) { toast("Pick a sport with teams first (NFL, NBA, NHL…)"); return onDone?.(); }
+  let cur = lgs[0][0], filter = "";
+  const d = sheet(`<h3>${first ? "Any favourite teams?" : "★ My teams"}</h3>
+    <div class="dim small" style="margin-bottom:.6rem">Tap teams to follow them: their games come first, are highlighted, and get a reminder by themselves.</div>
+    <div class="chips-bar" id="tlg">${lgs.map((l) => `<button class="chip" data-s="lg:${l[0]}">${l[3]} ${esc(l[1])}</button>`).join("")}</div>
+    <label class="search-field small-search">🔍<input id="tq" type="search" placeholder="Find a team" autocomplete="off"></label>
+    <div id="tgrid"><div class="empty">Loading teams…</div></div>
+    <div class="game-btns sticky-btns"><span class="small dim grow" id="tcount"></span><button class="btn primary" data-s="done">${first ? "Done" : "Done"}</button></div>`,
+  async (k) => {
+    if (k === "done") return finish();
+    if (k.startsWith("lg:")) { cur = k.slice(3); filter = ""; d.querySelector("#tq").value = ""; return draw(); }
+    if (k.startsWith("t:")) {
+      const t = (await leagueTeams(cur)).find((x) => String(x.id) === k.slice(2));
+      if (t) toggleTeam(cur, t, true);
+      const scroller = d.querySelector(".sheet"), top = scroller.scrollTop;
+      await draw();
+      scroller.scrollTop = top;
+      d.querySelector(`[data-s="${k}"]`)?.focus({ preventScroll: true });
+    }
+  });
+  const finish = onClose(d, () => { render(); onDone?.(); });
+  const draw = async () => {
+    d.querySelectorAll("#tlg .chip").forEach((c) => c.classList.toggle("on", c.dataset.s === "lg:" + cur));
+    d.querySelector("#tcount").textContent = S.myTeams.length ? `★ ${plural(S.myTeams.length, "team")}` : "";
+    let teams;
+    try { teams = await leagueTeams(cur); } catch { d.querySelector("#tgrid").innerHTML = `<div class="empty">Couldn't load the teams. Try again.</div>`; return; }
+    const f = filter.toLowerCase();
+    const shown = teams.filter((t) => !f || t.full.toLowerCase().includes(f) || t.abbr.toLowerCase() === f);
+    d.querySelector("#tgrid").innerHTML = shown.length ? `<div class="team-grid">${shown.map((t) => {
+      const on = following(cur, t.id);
+      return `<button class="team ${on ? "on" : ""}" data-s="t:${esc(t.id)}">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : ""}${on ? "★ " : ""}${esc(t.name)}</button>`;
+    }).join("")}</div>` : `<div class="empty">No team matches “${esc(filter)}”.</div>`;
+  };
+  d.querySelector("#tq").addEventListener("input", (e) => { filter = e.target.value.trim(); draw(); });
+  draw();
+  setTimeout(() => usingKeys && d.querySelector("#tlg .chip")?.focus(), 0);
 }
 // Reminders for my teams' upcoming games, once each (if you remove one, it stays removed).
 function autoRemind(games) {
@@ -1747,7 +1802,7 @@ async function gameDetails(g) {
     if (k === "watch") { close(); return watchGame(g); }
     if (k === "remind") { reminders.toggleGame(g); return draw(); }
     if (k === "pin") { pinned.toggle(g); return draw(); }
-    if (k.startsWith("follow:")) { toggleTeam(g, k.endsWith("0") ? g.away : g.home); return draw(); }
+    if (k.startsWith("follow:")) { toggleTeam(g.lg, k.endsWith("0") ? g.away : g.home); return draw(); }
   });
   d.querySelector(".sheet").classList.add("wide");
   let sum = null, timer = 0;
@@ -1787,7 +1842,7 @@ async function gameDetails(g) {
     const odds = oddsHtml(dkPick(sum), live);
     box.innerHTML = `<h3>${esc(gameTitle(g))}</h3>
       <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${esc(st.shortDetail || st.detail || "")}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
-      ${g.event ? "" : `<div class="choices follow">${[g.away, g.home].map((t, i) => { const on = S.myTeams.some((x) => x.key === teamKey(g, t)); return `<button class="chip ${on ? "on" : ""}" data-s="follow:${i}">${on ? "★ Following" : "☆ Follow"} ${esc(t.name)}</button>`; }).join("")}</div>`}
+      ${g.event ? "" : `<div class="choices follow">${[g.away, g.home].map((t, i) => { const on = following(g.lg, t.id); return `<button class="chip ${on ? "on" : ""}" data-s="follow:${i}">${on ? "★ Following" : "☆ Follow"} ${esc(t.name)}</button>`; }).join("")}</div>`}
       <div class="game-btns">${st.state === "pre" ? `<button class="btn" data-s="remind">${reminders.hasGame(g) ? "🔔 Reminder set" : "🔔 Remind me"}</button>` : ""}<button class="btn primary" data-s="watch">▶ Watch</button>${canPin(g) && live ? `<button class="btn" data-s="pin">${S.pinned?.id === g.id ? "Unpin score" : "📌 Pin score"}</button>` : ""}</div>
       ${lines}
       ${odds}
@@ -1868,6 +1923,7 @@ async function renderSports(top) {
     const a = e.target.closest("[data-a]")?.dataset.a;
     if (a === "back") return back();
     if (a === "search") return push({ type: "search" });
+    if (a === "teams") return pickTeams(() => renderSports(top));
     const t = e.target.closest("[data-tab]");
     if (t) { top.tab = t.dataset.tab; return renderSports(top); }
     const uf = e.target.closest("[data-unfollow]");
@@ -1876,8 +1932,8 @@ async function renderSports(top) {
   };
   if (tab === "pick") {
     const teams = S.myTeams.length ? `<div class="choices">${S.myTeams.map((t, i) => `<button class="chip on team-chip" data-unfollow="${i}">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : ""}${esc(t.name)} ✕</button>`).join("")}</div>`
-      : `<div class="dim small">None yet. Open any game's 📊 Stats and tap ☆ Follow.</div>`;
-    document.getElementById("sp").innerHTML = `<div class="section-label">★ My teams</div>${teams}
+      : `<div class="dim small">None yet. Tap ✎ Edit to pick teams, or ☆ Follow in any game's 📊 Stats.</div>`;
+    document.getElementById("sp").innerHTML = `<div class="sec-head plain"><span class="section-label" style="margin:0">★ My teams</span><span class="grow"></span><button class="chip small-chip" data-a="teams">✎ Edit</button></div>${teams}
       <div class="small dim" style="margin:.3rem .2rem .2rem">Their games come first, are highlighted, and get a reminder by themselves.</div>
       <div class="section-label">Sports</div><div class="dim small" style="margin:0 .2rem .7rem">Tap to turn a sport on or off.</div>${leaguePickerHtml()}`;
     return;
