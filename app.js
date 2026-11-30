@@ -390,7 +390,7 @@ function groupRows() {
   for (const c of S.cats) {
     if (isAdultCat(c) && !S.adultPin) continue;
     if (S.hidden.includes(c.category_id)) continue;
-    rows.push({ id: c.category_id, name: c.category_name, icon: (c.category_name.trim()[0] || "•").toUpperCase(), adult: isAdultCat(c) });
+    rows.push({ id: c.category_id, name: c.category_name, adult: isAdultCat(c) });
   }
   return rows;
 }
@@ -410,7 +410,7 @@ function renderGroups() {
     <div class="games strip" id="gsports"><div class="game skel"></div><div class="game skel"></div></div>
     <div class="section-label">Groups</div>` : ""}
     <div class="list">${groupRows().filter((g) => g.id !== SPORTS).map((g) => `
-      <div class="row" data-g="${esc(g.id)}"><div class="badge">${esc(g.icon)}</div><div class="grow"><div class="title">${esc(g.name)}${g.adult ? " 🔒" : ""}</div>${g.meta ? `<div class="meta">${esc(g.meta)}</div>` : ""}</div><span class="chev">›</span></div>`).join("")}
+      <div class="row" data-g="${esc(g.id)}">${g.icon ? `<div class="badge">${esc(g.icon)}</div>` : ""}<div class="grow"><div class="title">${esc(g.name)}${g.adult ? " 🔒" : ""}</div>${g.meta ? `<div class="meta">${esc(g.meta)}</div>` : ""}</div><span class="chev">›</span></div>`).join("")}
     </div>
   </div>`;
   $app.onclick = async (e) => {
@@ -499,6 +499,14 @@ const reminders = {
   list: ls.get("reminders", []).filter((r) => r.start > now() - 10 * 60e3),
   key: (c, p) => `${c.id}:${p.start}`,
   has(c, p) { return reminders.list.some((r) => r.k === reminders.key(c, p)); },
+  hasGame(g) { return reminders.list.some((r) => r.k === "game:" + g.id); },
+  // A game card's 🔔: at the start it finds the best channel showing the game and switches to it.
+  toggleGame(g) {
+    const k = "game:" + g.id;
+    if (reminders.hasGame(g)) { reminders.list = reminders.list.filter((r) => r.k !== k); toast("Reminder removed"); }
+    else { reminders.list.push({ k, start: g.start, title: gameTitle(g), game: g }); toast(`🔔 Will switch to ${gameTitle(g)} at ${fmtTime(g.start)}`); }
+    ls.set("reminders", reminders.list);
+  },
   toggle(c, p) {
     const k = reminders.key(c, p);
     if (reminders.has(c, p)) { reminders.list = reminders.list.filter((r) => r.k !== k); toast("Reminder removed"); }
@@ -513,17 +521,21 @@ const reminders = {
     reminders.list = reminders.list.filter((r) => !due.includes(r));
     ls.set("reminders", reminders.list);
     const r = due[due.length - 1];
+    if (r.game) return reminders.countdown(r.title, "Starting now. Switching to the best channel", () => watchGame(r.game));
     const c = S.all?.find((x) => x.id === r.chan.id) || [...S.byCat.values()].flat().find((x) => x.id === r.chan.id) || r.chan;
     const list = S.byCat.get(c.cat) || [c]; // so Ch + / Ch − work after switching
     if (S.playing?.id === c.id && player.el) return toast(`🔔 ${r.title} is starting`);
+    reminders.countdown(r.title, `Starting now on ${esc(c.name)}. Switching`, () => play(c, list));
+  },
+  // "Switching in 10…" with Stay here / Watch now.
+  countdown(title, what, go) {
     let n = 10;
-    const d = dialog(`<h3>🔔 ${esc(r.title)}</h3><div class="dim">Starting now on ${esc(c.name)}. Switching in <b id="remN">${n}</b>…</div>`,
-      [["Stay here", () => clearInterval(t)], ["▶ Watch now", () => { clearInterval(t); play(c, list); }, true]]);
+    const d = dialog(`<h3>🔔 ${esc(title)}</h3><div class="dim">${what} in <b id="remN">${n}</b>…</div>`,
+      [["Stay here", () => clearInterval(t)], ["▶ Watch now", () => { clearInterval(t); go(); }, true]]);
     const t = setInterval(() => {
-      n--; const el = d.querySelector("#remN");
       if (!d.isConnected) return clearInterval(t);
-      if (el) el.textContent = n;
-      if (n <= 0) { clearInterval(t); d.remove(); play(c, list); }
+      d.querySelector("#remN").textContent = --n;
+      if (n <= 0) { clearInterval(t); d.remove(); go(); }
     }, 1000);
     d.addEventListener("dismiss", () => clearInterval(t));
   },
@@ -763,7 +775,7 @@ player.build = function () {
   const el = document.createElement("div");
   el.className = "player";
   el.innerHTML = `<div class="screens"><div class="scr one"><video class="main audio" playsinline autoplay></video><span class="tag">1</span></div><div class="scr two hidden"><video class="second" playsinline autoplay muted></video><span class="tag">2</span></div></div>
-    <div class="spinner" id="spin"></div><div class="p-msg hidden" id="pmsg"></div><div id="pc"></div>`;
+    <div class="spinner" id="spin"></div><div class="p-msg hidden" id="pmsg"></div><div class="cast-msg" id="castmsg"></div><div id="pc"></div>`;
   document.body.appendChild(el);
   player.el = el;
   const v = el.querySelector("video.main");
@@ -825,9 +837,11 @@ player.build = function () {
   player.applyFormat();
   player.drawControls();
   pinned.draw();
+  cast.load();
   setTimeout(focusFirst, 0);
 };
 player.tune = function (c) {
+  if (cast.send(c)) { loadEpg(c.id).then(() => player.drawControls()); return player.drawControls(); }
   const v = player.el.querySelector("video.main");
   document.getElementById("pmsg").classList.add("hidden");
   document.getElementById("spin").classList.remove("hidden");
@@ -859,6 +873,7 @@ player.drawControls = function () {
   const multi = player.layout !== "single";
   pc.innerHTML = `<div class="p-top"><button class="nav-btn" data-k="back" aria-label="Back">‹</button>${logoBox(c.logo, c.name)}
       <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
+      ${cast.ready || cast.airplay || cast.session ? `<button class="p-fmt ${cast.session ? "on" : ""}" data-k="cast" aria-label="Cast to TV">📺 ${cast.session ? "Casting" : "Cast"}</button>` : ""}
       <button class="p-fmt" data-k="format" aria-label="Picture format">▣ ${esc(FORMATS[player.format()].name)}</button>
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
@@ -910,6 +925,7 @@ player.key = function (k) {
     case "last": return S.previous ? play(S.previous, player.list) : toast("No earlier channel yet");
     case "pin": pinned.toggle(player.game); break;
     case "format": return player.formatSheet();
+    case "cast": return cast.pick();
     case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
     case "full": (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen?.({ navigationUI: "hide" }))?.catch?.(() => {}); break;
     case "guide": back(); setTimeout(() => { if (!home.guideMode()) guide.forced = true; render(); }, 60); return;
@@ -923,6 +939,71 @@ player.key = function (k) {
   }
   player.drawControls();
 };
+// ------------------------------------------------------------------ casting: Chromecast (Chrome) and AirPlay (Safari)
+const cast = {
+  ready: false,   // a Cast device can be picked (Chrome with the Cast SDK)
+  session: null,
+  device: "",
+  airplay: !!window.WebKitPlaybackTargetAvailabilityEvent,
+  load() {
+    if (cast.loading || cast.airplay || !window.chrome) return;
+    cast.loading = true;
+    window.__onGCastApiAvailable = (ok) => {
+      if (!ok || !window.cast?.framework) return;
+      const ctx = cast.framework.CastContext.getInstance();
+      ctx.setOptions({ receiverApplicationId: chrome.cast.media.DEFAULT_MEDIA_RECEIVER_APP_ID, autoJoinPolicy: chrome.cast.AutoJoinPolicy.ORIGIN_SCOPED });
+      ctx.addEventListener(cast.framework.CastContextEventType.SESSION_STATE_CHANGED, (e) => {
+        const S_ = cast.framework.SessionState;
+        if (e.sessionState === S_.SESSION_STARTED || e.sessionState === S_.SESSION_RESUMED) {
+          cast.session = ctx.getCurrentSession();
+          cast.device = cast.session?.getCastDevice()?.friendlyName || "your TV";
+          if (player.el && S.playing) cast.send(S.playing);
+        }
+        if (e.sessionState === S_.SESSION_ENDED) { cast.session = null; cast.local(true); }
+      });
+      cast.ready = true;
+      player.drawControls();
+    };
+    loadScript("https://www.gstatic.com/cv/js/sender/v1/cast_sender.js?loadCastFramework=1").catch(() => {});
+  },
+  // The Cast button: Chromecast picker, or AirPlay's picker on Apple devices.
+  async pick() {
+    if (cast.airplay) {
+      const v = player.el.querySelector("video.main");
+      // AirPlay can't send hls.js video, so switch this screen to Safari's own player first.
+      if (v._hls) { v._hls.destroy(); v._hls = null; v.src = streamUrl(S.playing.id); v.play().catch(() => {}); }
+      return v.webkitShowPlaybackTargetPicker?.();
+    }
+    if (cast.session) return dialog(`<h3>📺 Casting to ${esc(cast.device)}</h3><div class="dim">${esc(S.playing?.name || "")}</div>`,
+      [["Keep casting", null], ["Stop casting", () => cast.framework.CastContext.getInstance().endCurrentSession(true), true]]);
+    if (!cast.ready) return toast("No Cast devices found. Use Chrome on the same Wi-Fi as your Chromecast or Google TV.");
+    cast.framework.CastContext.getInstance().requestSession().catch(() => {});
+  },
+  // Send a channel to the TV; this screen goes quiet and shows "Casting to …".
+  send(c) {
+    if (!cast.session) return false;
+    const info = new chrome.cast.media.MediaInfo(streamUrl(c.id), "application/x-mpegurl");
+    info.streamType = chrome.cast.media.StreamType.LIVE;
+    info.hlsSegmentFormat = chrome.cast.media.HlsSegmentFormat.TS;
+    info.metadata = new chrome.cast.media.GenericMediaMetadata();
+    info.metadata.title = c.name;
+    if (c.logo) info.metadata.images = [new chrome.cast.Image(c.logo)];
+    cast.session.loadMedia(new chrome.cast.media.LoadRequest(info)).catch(() => toast(`Your TV couldn't play ${c.name}`));
+    cast.local(false);
+    return true;
+  },
+  // Pause this screen while casting; pick up again when casting stops.
+  local(on) {
+    if (!player.el) return;
+    const v = player.el.querySelector("video.main");
+    player.el.classList.toggle("casting", !on);
+    const m = document.getElementById("castmsg");
+    if (m) m.textContent = on ? "" : `📺 Playing on ${cast.device}`;
+    if (on) { if (S.playing) player.tune(S.playing); } else detach(v);
+    player.drawControls();
+  },
+};
+
 // Picture format (like a TV's aspect button). Applies to the main screen in single view.
 const FORMATS = {
   fit: { name: "Fit", hint: "Whole picture, black bars if needed" },
@@ -1268,8 +1349,10 @@ async function espn(path) {
 function parseGame(ev, lg) {
   const comp = ev.competitions?.[0] || {};
   const st = comp.status?.type || ev.status?.type || {};
+  const o = comp.odds?.[0];
   const base = { id: ev.id, lg: lg[0], lgName: lg[1], icon: lg[3], state: st.state, detail: st.shortDetail || st.detail || "", start: Date.parse(ev.date),
-    tv: (comp.broadcasts || []).flatMap((b) => b.names || []).join(", ") };
+    tv: (comp.broadcasts || []).flatMap((b) => b.names || []).join(", "),
+    odds: o ? { book: o.provider?.name || "", line: o.details || "", ou: o.overUnder ?? "" } : null };
   const two = comp.competitors?.length === 2 && comp.competitors.every((c) => c.homeAway);
   if (!two) return { ...base, event: ev.shortName || ev.name || lg[1], words: [lg[1], ...(ev.name || "").split(/\s+/).filter((w) => w.length > 4)].slice(0, 4) };
   const side = (h) => {
@@ -1297,9 +1380,11 @@ async function onGameClick(e, refresh) {
     if (k === "watch") return watchGame(g), true;
     if (k === "feeds") return gameFeeds(g, await feedsFor(g).catch(() => [])), true;
     if (k === "pin") { pinned.toggle(g); refresh(); return true; }
+    if (k === "remind") { reminders.toggleGame(g); refresh(); return true; }
+    if (k === "stats") return gameDetails(g), true;
   }
   const card = e.target.closest("[data-game]");
-  if (card) { watchGame(sportsView[+card.dataset.game]); return true; }
+  if (card) { const g = sportsView[+card.dataset.game]; g.state === "in" ? watchGame(g) : gameDetails(g); return true; }
   return false;
 }
 // Every channel in the guide that names the game (both teams first, then either team's channel).
@@ -1341,6 +1426,86 @@ function gameFeeds(g, feeds) {
     play(feeds[+k], feeds);
   });
 }
+// ------------------------------------------------------------------ game details: score by period, odds, stats, standings
+const bookName = (b) => (/draft\s*kings/i.test(b) ? "DraftKings" : b || "Odds");
+const leagueOf = (g) => LEAGUES.find((l) => l[0] === g.lg);
+function oddsHtml(p, live) {
+  if (!p) return "";
+  // ESPN gives each line at the open, the current (close) line and, during games, a live line.
+  const pick = (x) => x?.live || x?.close || x?.open || {};
+  const row = (name, a, h, field) => `<tr><td>${name}</td><td>${esc(pick(a)[field] ?? "–")}</td><td>${esc(pick(h)[field] ?? "–")}</td><td class="dim">${esc(a?.open?.[field] ?? "")}${a?.open?.[field] ? " / " : ""}${esc(h?.open?.[field] ?? "")}</td></tr>`;
+  const isLive = live && (p.moneyline?.home?.live || p.pointSpread?.home?.live || p.total?.over?.live);
+  return `<div class="section-label">${esc(bookName(p.provider?.name))} ${isLive ? '<span class="pill">LIVE LINES</span>' : "odds"}</div>
+    <table class="tbl"><tr><th></th><th>Away</th><th>Home</th><th class="dim">Open</th></tr>
+      ${p.moneyline ? row("Moneyline", p.moneyline.away, p.moneyline.home, "odds") : `<tr><td>Moneyline</td><td>${esc(p.awayTeamOdds?.moneyLine ?? "–")}</td><td>${esc(p.homeTeamOdds?.moneyLine ?? "–")}</td><td></td></tr>`}
+      ${p.pointSpread ? row("Spread", p.pointSpread.away, p.pointSpread.home, "line") : ""}
+      ${p.pointSpread ? row("Spread odds", p.pointSpread.away, p.pointSpread.home, "odds") : ""}
+      ${p.total ? `<tr><td>Total</td><td>${esc(pick(p.total.over).line ?? "–")} ${esc(pick(p.total.over).odds ?? "")}</td><td>${esc(pick(p.total.under).line ?? "–")} ${esc(pick(p.total.under).odds ?? "")}</td><td class="dim">${esc(p.total.over?.open?.line ?? "")}</td></tr>` : ""}
+    </table>${p.details ? `<div class="small dim">${esc(p.details)}${p.overUnder != null ? ` · O/U ${esc(p.overUnder)}` : ""}</div>` : ""}`;
+}
+async function gameDetails(g) {
+  const lg = leagueOf(g);
+  const d = sheet(`<div id="gd"><h3>${esc(gameTitle(g))}</h3><div class="empty">Loading…</div></div>`, (k, close) => {
+    if (k === "watch") { close(); return watchGame(g); }
+    if (k === "remind") { reminders.toggleGame(g); return draw(); }
+    if (k === "pin") { pinned.toggle(g); return draw(); }
+  });
+  d.querySelector(".sheet").classList.add("wide");
+  let sum = null, timer = 0;
+  const draw = () => {
+    const box = d.querySelector("#gd");
+    if (!box) return;
+    if (!sum) { box.innerHTML = `<h3>${esc(gameTitle(g))}</h3><div class="empty">Details aren't available for this one.</div>`; return; }
+    const comp = sum.header?.competitions?.[0] || {};
+    const st = comp.status?.type || {};
+    const live = st.state === "in";
+    const teams = (comp.competitors || []).slice().sort((a) => (a.homeAway === "away" ? -1 : 1));
+    // Score by period
+    const periods = Math.max(0, ...teams.map((t) => t.linescores?.length || 0));
+    const lines = teams.length === 2 && periods ? `<table class="tbl score"><tr><th></th>${Array.from({ length: periods }, (_, i) => `<th>${i + 1}</th>`).join("")}<th>T</th></tr>
+      ${teams.map((t) => `<tr><td>${t.team?.logos?.[0]?.href || t.team?.logo ? `<img src="${esc(t.team.logos?.[0]?.href || t.team.logo)}" alt="">` : ""}${esc(t.team?.abbreviation || "")}</td>${Array.from({ length: periods }, (_, i) => `<td>${esc(t.linescores?.[i]?.displayValue ?? "")}</td>`).join("")}<td><b>${esc(t.score ?? "")}</b></td></tr>`).join("")}</table>` : "";
+    // Team stats side by side
+    const bt = sum.boxscore?.teams || [];
+    const away = bt.find((t) => t.homeAway === "away") || bt[0], home = bt.find((t) => t.homeAway === "home") || bt[1];
+    const stats = away && home ? (away.statistics || []).slice(0, 12).map((s) => {
+      const h = (home.statistics || []).find((x) => x.name === s.name);
+      return `<tr><td>${esc(s.displayValue)}</td><td class="mid">${esc(s.label || s.name)}</td><td>${esc(h?.displayValue ?? "")}</td></tr>`;
+    }).join("") : "";
+    // Leaders
+    const leaders = (sum.leaders || []).map((t) => {
+      const cats = (t.leaders || []).slice(0, 3).map((c) => { const l = c.leaders?.[0]; return l ? `<div class="small"><span class="dim">${esc(c.displayName || c.name)}:</span> ${esc(l.athlete?.shortName || l.athlete?.displayName || "")} ${esc(l.displayValue || "")}</div>` : ""; }).join("");
+      return cats ? `<div class="lead"><b>${esc(t.team?.abbreviation || t.team?.displayName || "")}</b>${cats}</div>` : "";
+    }).join("");
+    // Standings for both teams' divisions
+    const standings = (sum.standings?.groups || []).map((grp) => {
+      const entries = grp.standings?.entries || [];
+      if (!entries.length) return "";
+      const want = ["W", "L", "T", "OTL", "PTS", "PCT", "GB", "STRK"];
+      const cols = want.filter((a) => entries[0].stats?.some((x) => x.abbreviation === a));
+      return `<div class="small dim" style="margin:.5rem 0 .2rem">${esc(grp.header || "")}</div><table class="tbl"><tr><th></th>${cols.map((c) => `<th>${c}</th>`).join("")}</tr>
+        ${entries.map((e) => `<tr class="${teams.some((t) => t.team?.id === e.id) ? "us" : ""}"><td>${esc(e.team)}</td>${cols.map((c) => `<td>${esc(e.stats.find((x) => x.abbreviation === c)?.displayValue ?? "")}</td>`).join("")}</tr>`).join("")}</table>`;
+    }).join("");
+    const odds = oddsHtml((sum.pickcenter || []).find((p) => /draft/i.test(p.provider?.name || "")) || sum.pickcenter?.[0], live);
+    box.innerHTML = `<h3>${esc(gameTitle(g))}</h3>
+      <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${esc(st.shortDetail || st.detail || "")}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
+      <div class="game-btns">${st.state === "pre" ? `<button class="btn" data-s="remind">${reminders.hasGame(g) ? "🔔 Reminder set" : "🔔 Remind me"}</button>` : ""}<button class="btn primary" data-s="watch">▶ Watch</button>${canPin(g) && live ? `<button class="btn" data-s="pin">${S.pinned?.id === g.id ? "Unpin score" : "📌 Pin score"}</button>` : ""}</div>
+      ${lines}
+      ${odds}
+      ${stats ? `<div class="section-label">${st.state === "pre" ? "Season averages" : "Team stats"}</div><table class="tbl cmp"><tr><th>${esc(away.team?.abbreviation || "")}</th><th></th><th>${esc(home.team?.abbreviation || "")}</th></tr>${stats}</table>` : ""}
+      ${leaders ? `<div class="section-label">Leaders</div><div class="leads">${leaders}</div>` : ""}
+      ${standings ? `<div class="section-label">Standings</div>${standings}` : ""}
+      ${odds ? `<div class="small dim" style="margin-top:.8rem">Odds are for information only and can change at any time.</div>` : ""}`;
+    clearTimeout(timer);
+    if (live) timer = setTimeout(load, 20e3); // live score and lines refresh while this is open
+  };
+  const load = async () => {
+    if (!d.isConnected) return;
+    try { sum = await espn(`${lg[2]}/summary?event=${g.id}`); } catch { sum = sum || null; }
+    draw();
+  };
+  if (!lg) return draw();
+  load();
+}
 const canPin = (g) => S.sportsOn && g && !g.event && g.state !== "post";
 function gameCard(g, i) {
   const live = g.state === "in";
@@ -1352,7 +1517,10 @@ function gameCard(g, i) {
   })();
   return `<div class="game ${live ? "live" : ""}" tabindex="0" data-game="${i}">${head}${body}
     ${g.tv ? `<div class="ft">📺 ${esc(g.tv)}</div>` : ""}
-    <div class="game-btns"><button class="btn primary" data-gk="watch:${i}">▶ Watch</button>${canPin(g) ? `<button class="btn" data-gk="pin:${i}">${S.pinned?.id === g.id ? "Unpin" : "📌 Pin"}</button>` : `<button class="btn" data-gk="feeds:${i}">Channels</button>`}</div></div>`;
+    ${g.odds?.line ? `<div class="ft odds">${esc(bookName(g.odds.book))}: ${esc(g.odds.line)}${g.odds.ou !== "" ? ` · O/U ${esc(g.odds.ou)}` : ""}</div>` : ""}
+    <div class="game-btns">${g.state === "pre"
+      ? `<button class="btn ${reminders.hasGame(g) ? "on" : ""}" data-gk="remind:${i}">${reminders.hasGame(g) ? "🔔 Set" : "🔔 Remind"}</button>`
+      : `<button class="btn primary" data-gk="watch:${i}">▶ Watch</button>`}${canPin(g) && g.state === "in" ? `<button class="btn" data-gk="pin:${i}">${S.pinned?.id === g.id ? "Unpin" : "📌 Pin"}</button>` : ""}<button class="btn" data-gk="stats:${i}">📊 ${g.state === "post" ? "Box score" : "Stats"}</button></div></div>`;
 }
 function leaguePickerHtml() {
   return `<div class="team-grid league-picker">${LEAGUES.map((l) => {

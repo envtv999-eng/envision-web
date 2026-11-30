@@ -226,7 +226,7 @@ img { display: block; }
 .game .tm.lose .sc { color: var(--dim); }
 .game .ft { font-size: .8rem; color: var(--accent); margin-top: .45rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game-btns { display: flex; gap: .5rem; margin-top: .6rem; }
-.game-btns .btn { flex: 1; min-height: 2.5rem; font-size: .9rem; }
+.game-btns .btn { flex: 1; min-height: 2.5rem; font-size: .9rem; padding: 0 .6rem; gap: .3rem; white-space: nowrap; }
 .game.skel { min-height: 9rem; opacity: .5; }
 .pill { background: var(--live); color: #fff; font-size: .68rem; font-weight: 800; border-radius: .3rem; padding: .05rem .35rem; margin-right: .35rem; }
 .team-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(7rem, 1fr)); gap: .5rem; }
@@ -265,3 +265,24 @@ html.keys .btn:focus, html.keys .chip:focus, html.keys .nav-btn:focus, html.keys
 .games.strip::-webkit-scrollbar { display: none; }
 .games.strip .game { scroll-snap-align: start; }
 @media (min-width: 640px) { .games.strip { grid-auto-columns: 18rem; } }
+
+/* Game details */
+.sheet.wide { max-width: 44rem; }
+.tbl { width: 100%; border-collapse: collapse; font-size: .88rem; margin: .2rem 0 .4rem; }
+.tbl th { color: var(--dim); font-weight: 600; text-align: left; padding: .3rem .4rem; font-size: .78rem; }
+.tbl td { padding: .35rem .4rem; border-top: 1px solid var(--line); }
+.tbl.score td, .tbl.score th { text-align: center; }
+.tbl.score td:first-child { text-align: left; display: flex; align-items: center; gap: .4rem; font-weight: 700; }
+.tbl.score img { width: 1.4rem; height: 1.4rem; object-fit: contain; }
+.tbl.cmp td { text-align: center; }
+.tbl.cmp td.mid { color: var(--dim); font-size: .8rem; }
+.tbl.cmp th { text-align: center; }
+.tbl tr.us td { color: var(--accent); font-weight: 600; }
+.leads { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
+.lead { background: var(--surface); border-radius: .8rem; padding: .5rem .7rem; }
+.game .ft.odds { color: var(--dim); }
+.game-btns .btn.on { background: var(--accent-dim); color: var(--accent); }
+.p-fmt.on { background: var(--accent); color: #00131f; }
+.cast-msg { display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 1.3rem; font-weight: 700; color: var(--accent); z-index: 3; text-align: center; }
+.player.casting .cast-msg { display: block; }
+.player.casting #spin { display: none; }
