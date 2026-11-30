@@ -1177,14 +1177,13 @@ player.drawControls = function () {
       <button class="icon-btn" data-k="format" aria-label="Picture format: ${esc(FORMATS[player.format()].name)}" title="Picture format: ${esc(FORMATS[player.format()].name)}">▣</button>
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
+    <div class="p-chs"><button class="p-ch" data-k="up" aria-label="Channel up" title="Channel up">▲</button><button class="p-ch" data-k="down" aria-label="Channel down" title="Channel down">▼</button></div>
     <div class="p-bottom"><div class="p-bar"><i style="width:${pct(nn.now)}%"></i></div>
       <div class="p-keys">
         <button class="p-key" data-k="guide"><span class="ic">☷</span>Guide</button>
-        <button class="p-key" data-k="last"><span class="ic">↺</span>Last</button>
-        <button class="p-key" data-k="recents"><span class="ic">🕘</span>Recents</button>
-        <button class="p-key" data-k="up"><span class="ic">▲</span>Ch +</button>
-        <button class="p-key" data-k="down"><span class="ic">▼</span>Ch −</button>
-        <button class="p-key" data-k="settings"><span class="ic">⚙</span>Settings</button>
+        <button class="p-key icon-only" data-k="last" aria-label="Last channel" title="Last channel"><span class="ic">↺</span></button>
+        <button class="p-key icon-only" data-k="recents" aria-label="Recents" title="Recents"><span class="ic">🕘</span></button>
+        <button class="p-key icon-only" data-k="settings" aria-label="Settings" title="Settings"><span class="ic">⚙</span></button>
         ${canPin(player.game) ? `<button class="p-key" data-k="pin"><span class="ic">📌</span>${pinLabel(player.game).replace("📌 ", "")}</button>` : ""}
         ${multi ? `
         <button class="p-key" data-k="layout"><span class="ic">⧉</span>Layout: ${esc(LAYOUTS[player.layout]?.name || "")}</button>

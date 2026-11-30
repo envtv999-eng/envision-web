@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.5 · 2026-11-30
+- Player: channel up and down are round buttons floating on the right
+- Player: Last channel, Recents and Settings are icon buttons
+
 ## 4.4 · 2026-11-30
 - Settings → App: Hide status bar and navigation bar (full screen on Android)
 - Full screen stays on: if your phone drops it (Back gesture, switching apps), the next tap brings it back
