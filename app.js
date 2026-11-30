@@ -1824,15 +1824,20 @@ function focusFirst() {
   const pick = scope.querySelector(".drawer .item.on, .row, .g-chan, .game, .team, .chip.on, [data-jump], input, .btn.primary, .p-key") || focusables(scope)[0];
   pick?.focus({ preventScroll: false });
 }
-function revealInGuide(el) {
+function revealInGuide(el, dir) {
   const gs = document.getElementById("gs");
   if (!gs || !gs.contains(el)) return el.scrollIntoView({ block: "nearest", inline: "nearest" });
   const r = el.getBoundingClientRect(), box = gs.getBoundingClientRect();
   const chanRight = (document.querySelector(".g-times .corner")?.getBoundingClientRect().right) || box.left;
   const head = (document.querySelector(".g-times")?.getBoundingClientRect().bottom) || box.top;
-  if (!el.classList.contains("g-chan")) {
-    if (r.left < chanRight + 4) gs.scrollLeft -= chanRight + 8 - r.left;
-    else if (r.left > box.right - 120) gs.scrollLeft += Math.min(r.left - chanRight - 8, r.right - box.right + 24);
+  // Up and down never scroll sideways (a show that started earlier is already partly in view).
+  // Left and right scroll only when too little of the show is showing to read it.
+  if (!el.classList.contains("g-chan") && dir !== "up" && dir !== "down") {
+    const shown = Math.min(r.right, box.right) - Math.max(r.left, chanRight);
+    if (shown < Math.min(160, r.width - 4)) {
+      if (r.left < chanRight + 4) gs.scrollLeft -= Math.min(chanRight + 8 - r.left, 160 - Math.max(0, shown));
+      else gs.scrollLeft += Math.min(r.left - chanRight - 8, r.right - box.right + 24);
+    }
   }
   if (r.top < head) gs.scrollTop -= head - r.top + 6;
   else if (r.bottom > box.bottom) gs.scrollTop += r.bottom - box.bottom + 6;
@@ -1881,7 +1886,7 @@ function move(dir) {
   }
   if (!best) return;
   best.focus({ preventScroll: true });
-  revealInGuide(best);
+  revealInGuide(best, dir);
   if (dir === "left" || dir === "right") { const r = best.getBoundingClientRect(); navX = (r.left + r.right) / 2; }
 }
 // A tap or a new screen forgets the remembered column.
