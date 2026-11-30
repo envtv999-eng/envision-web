@@ -1,8 +1,8 @@
 // Keeps the app's own files on the device so it opens fast and installs as an app.
 // Channels, the guide and video always come live from the network.
-const CACHE = "envision-1.0.1";
+const CACHE = "envision-2";
 const FILES = [
-  "./", "index.html", "app.css", "app.js", "config.js", "manifest.webmanifest",
+  "./", "index.html", "manifest.webmanifest",
   "icon-192.png", "icon-512.png", "favicon.png", "logo_square.png", "header_logo.png",
   "order_now.png", "discord_join.png",
 ];
@@ -23,7 +23,7 @@ self.addEventListener("fetch", (e) => {
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
   // Network first (so a new version shows straight away), the saved copy when offline.
   e.respondWith(
-    fetch(e.request).then((r) => {
+    fetch(e.request, { cache: "no-cache" }).then((r) => {
       const copy = r.clone();
       caches.open(CACHE).then((c) => c.put(e.request, copy));
       return r;
