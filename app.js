@@ -36,6 +36,9 @@ function b64(s) {
     return /[\u0000-\u0008\u000e-\u001f]/.test(text) ? s : text.trim();
   } catch { return s; }
 }
+const pct = (p) => (p ? Math.min(100, (now() - p.start) / (p.end - p.start) * 100) : 0);
+const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+const NOW_TAG = '<span class="now-tag">NOW</span>';
 function logoBox(url, name, cls = "") {
   const txt = esc((name || "").replace(/^[A-Z]{2,4}\s*[|:]\s*/, "").slice(0, 10));
   return `<div class="logo-box ${cls}">${url ? `<img loading="lazy" src="${esc(url)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('div'),{className:'txt',textContent:'${txt.replace(/'/g, "")}'}))">` : `<div class="txt">${txt}</div>`}</div>`;
@@ -52,11 +55,10 @@ const S = {
   hidden: ls.get("hiddenGroups", []), // group ids the user hid
   recents: ls.get("recents", []),
   size: ls.get("size", "normal"),
-  sportsOn: ls.get("sportsOn", true),
+  sportsOn: ls.get("sportsOn", true), // Sports mode: live games first, sports above the groups, pinnable scores
   adultPin: ls.get("adultPin", ""),
   adultOpen: false,
   leagues: ls.get("leagues", null), // null: every sport
-  get sportsMode() { return this.sportsOn; }, // Sports mode is on whenever Sports is on
   buffer: ls.get("buffer", "normal"),
   pinned: ls.get("pinned", null),
   lastGroup: ls.get("lastGroup", null),
@@ -66,6 +68,14 @@ const S = {
 const FAV = "fav", REC = "rec", SPORTS = "sports";
 const ADULT = /\b(adult|xxx|18\+|porn|for adults)\b/i;
 const isAdultCat = (c) => ADULT.test(c?.category_name || "");
+
+const catName = (id) => (id === FAV ? "Favourites" : id === REC ? "Recents" : S.cats.find((c) => c.category_id === id)?.category_name || "");
+// Open a group: adult groups ask for the PIN first. Remembered as the last group.
+function openCat(id, then) {
+  const cat = S.cats.find((c) => c.category_id === id);
+  const go = () => { S.lastGroup = id; ls.set("lastGroup", id); then(); };
+  return cat && isAdultCat(cat) && !S.adultOpen ? askPin(go) : go();
+}
 
 function applySize() {
   document.documentElement.className = S.size === "large" ? "size-large" : S.size === "xl" ? "size-xl" : "";
@@ -252,7 +262,7 @@ async function signIn() {
   if (S.pinned) pinned.start();
   if (!ls.get("setup2", false)) firstLaunch();
   else {
-    if (S.sportsOn && S.sportsMode) push({ type: "sports", tab: "now" });
+    if (S.sportsOn) push({ type: "sports", tab: "now" });
     rotateHint();
   }
   loadHls(); // ready before the first channel
@@ -269,8 +279,7 @@ function ask(html, buttons) {
   return new Promise((resolve) => {
     const d = dialog(html, buttons.map(([t, primary], i) => [t, () => resolve(i), primary]));
     d.classList.add("setup");
-    d.addEventListener("click", (e) => { if (e.target === d) resolve(-1); });
-    d.addEventListener("dismiss", () => resolve(-1));
+    onClose(d, () => resolve(-1));
     setTimeout(() => d.querySelector(".btn.primary")?.focus(), 0);
   });
 }
@@ -318,7 +327,6 @@ async function firstLaunch() {
   // 4. Sports mode
   const sm = await ask(`<h3>Sports mode?</h3><div class="dim">Opens on live games, keeps scores up to date and the score of the game you're watching on screen. You pick the sports next.</div>`, [["No thanks", false], ["Yes, Sports mode", true]]);
   ls.set("setup2", true);
-  ls.set("sportsAsked", true);
   if (sm === 1) {
     S.sportsOn = true; ls.set("sportsOn", true);
     S.leagues = []; ls.set("leagues", []); scores.at = 0; // start with none: pick the ones you want
@@ -340,8 +348,8 @@ function pickGroups(onDone, first) {
     <div class="choices" style="margin-bottom:.6rem"><button class="chip" data-s="all">Show all</button><button class="chip" data-s="none">Hide all</button></div>
     <div id="pg">${body()}</div>
     <div class="game-btns sticky-btns"><button class="btn primary" data-s="done">Done</button></div>`,
-  (k, close) => {
-    if (k === "done") { close(); finish(); return; }
+  (k) => {
+    if (k === "done") return finish();
     if (k === "all") S.hidden = [];
     if (k === "none") S.hidden = cats.map((c) => c.category_id);
     if (k.startsWith("g:")) {
@@ -354,10 +362,11 @@ function pickGroups(onDone, first) {
     sh.scrollTop = top; // stay where you were in the list
     d.querySelector(`[data-s="${k}"]`)?.focus({ preventScroll: true });
   });
-  let done = false;
-  const finish = () => { if (done) return; done = true; if (S.hidden.includes(S.lastGroup)) { S.lastGroup = null; ls.del("lastGroup"); guide.cat = null; } render(); onDone?.(); };
-  d.addEventListener("dismiss", finish);
-  d.addEventListener("click", (e) => { if (e.target === d) finish(); });
+  const finish = onClose(d, () => {
+    if (S.hidden.includes(S.lastGroup)) { S.lastGroup = null; ls.del("lastGroup"); guide.cat = null; }
+    render();
+    onDone?.();
+  });
   setTimeout(() => usingKeys && d.querySelector(".row")?.focus(), 0);
 }
 
@@ -375,8 +384,8 @@ const home = {
 
 function groupRows() {
   const rows = [];
-  if (S.sportsOn) rows.push({ id: SPORTS, name: "Sports", icon: "🏆", meta: S.sportsMode ? "Sports mode · live games now" : "Live games and scores in your sports" });
-  rows.push({ id: FAV, name: "Favourites", icon: "★", meta: `${S.favs.length} channel${S.favs.length === 1 ? "" : "s"}` });
+  if (S.sportsOn) rows.push({ id: SPORTS, name: "Sports", icon: "🏆", meta: "Live games now" });
+  rows.push({ id: FAV, name: "Favourites", icon: "★", meta: plural(S.favs.length, "channel") });
   rows.push({ id: REC, name: "Recents", icon: "🕘", meta: "Channels you watched last" });
   for (const c of S.cats) {
     if (isAdultCat(c) && !S.adultPin) continue;
@@ -387,10 +396,7 @@ function groupRows() {
 }
 function openGroup(id) {
   if (id === SPORTS) return push({ type: "sports", tab: "now" });
-  const cat = S.cats.find((c) => c.category_id === id);
-  const go = () => { S.lastGroup = id; ls.set("lastGroup", id); push({ type: "channels", cat: id }); };
-  if (cat && isAdultCat(cat) && !S.adultOpen) return askPin(go);
-  go();
+  openCat(id, () => push({ type: "channels", cat: id }));
 }
 
 function renderGroups() {
@@ -400,23 +406,15 @@ function renderGroups() {
     <button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>
   <div class="page">
     <div class="hint-card" data-a="guide"><span style="font-size:1.4rem">📱</span><div class="grow"><b>Turn your phone sideways for the full guide</b><div class="small dim">Or tap here</div></div><span class="chev">›</span></div>
-    ${S.sportsOn && S.sportsMode ? `<div class="sec-head" data-g="${SPORTS}" tabindex="0"><span class="section-label" style="margin:0">🏆 Sports</span><span class="small dim" id="gs-sub"></span><span class="grow"></span><span class="accent small">See all ›</span></div>
+    ${S.sportsOn ? `<div class="sec-head" data-g="${SPORTS}" tabindex="0"><span class="section-label" style="margin:0">🏆 Sports</span><span class="small dim" id="gs-sub"></span><span class="grow"></span><span class="accent small">See all ›</span></div>
     <div class="games strip" id="gsports"><div class="game skel"></div><div class="game skel"></div></div>
     <div class="section-label">Groups</div>` : ""}
-    <div class="list">${groupRows().filter((g) => !(g.id === SPORTS && S.sportsMode)).map((g) => `
+    <div class="list">${groupRows().filter((g) => g.id !== SPORTS).map((g) => `
       <div class="row" data-g="${esc(g.id)}"><div class="badge">${esc(g.icon)}</div><div class="grow"><div class="title">${esc(g.name)}${g.adult ? " 🔒" : ""}</div>${g.meta ? `<div class="meta">${esc(g.meta)}</div>` : ""}</div><span class="chev">›</span></div>`).join("")}
     </div>
   </div>`;
   $app.onclick = async (e) => {
-    const gk = e.target.closest("[data-gk]");
-    if (gk) {
-      const [k, i] = gk.dataset.gk.split(":"); const g = sportsView[+i];
-      if (k === "watch") return watchGame(g);
-      if (k === "feeds") return gameFeeds(g, await feedsFor(g).catch(() => []));
-      if (k === "pin") { pinned.toggle(g); return groupSports(); }
-    }
-    const card = e.target.closest("[data-game]");
-    if (card) return watchGame(sportsView[+card.dataset.game]);
+    if (await onGameClick(e, groupSports)) return;
     const g = e.target.closest("[data-g]");
     if (g) return openGroup(g.dataset.g);
     const a = e.target.closest("[data-a]")?.dataset.a;
@@ -425,18 +423,17 @@ function renderGroups() {
     if (a === "guide") { guide.forced = true; guide.render(); }
   };
   pinned.draw();
-  if (S.sportsOn && S.sportsMode) groupSports();
+  if (S.sportsOn) groupSports();
 }
 // Sports mode: live games (or what's next) on top of the groups, kept up to date.
 async function groupSports() {
   const box = document.getElementById("gsports");
   if (!box) return;
   let games = [];
-  try { games = await loadScores(); } catch (e) {}
+  try { games = await loadScores(); } catch { /* shows "No games" */ }
   if (!document.getElementById("gsports")) return;
-  const order = { in: 0, pre: 1, post: 2 };
   const live = games.filter((g) => g.state === "in");
-  const list = (live.length ? live : games.filter((g) => g.state === "pre")).sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || a.start - b.start).slice(0, 12);
+  const list = sortGames(live.length ? live : games.filter((g) => g.state === "pre")).slice(0, 12);
   sportsView = list;
   document.getElementById("gs-sub").textContent = live.length ? `${live.length} live now` : list.length ? "Coming up" : "";
   const focused = document.activeElement?.closest?.("#gsports [data-game]")?.dataset.game;
@@ -448,14 +445,14 @@ async function groupSports() {
 
 // ------------------------------------------------------------------ channel list
 async function renderChannels(catId) {
-  const name = catId === FAV ? "Favourites" : catId === REC ? "Recents" : S.cats.find((c) => c.category_id === catId)?.category_name || "";
+  const name = catName(catId);
   $app.innerHTML = `<div class="topbar"><button class="nav-btn" data-a="back" aria-label="Back">‹</button><h1>${esc(name)}<div class="sub" id="cnt">Loading…</div></h1>
     <button class="icon-btn" data-a="search" aria-label="Search">🔍</button></div><div class="page"><div class="list" id="chs"></div></div>`;
   $app.onclick = onListClick;
   let list;
   try { list = await channelsOf(catId); } catch (e) { document.getElementById("cnt").textContent = e.message; return; }
   if (S.stack[S.stack.length - 1]?.cat !== catId) return;
-  document.getElementById("cnt").textContent = `${list.length} channel${list.length === 1 ? "" : "s"}`;
+  document.getElementById("cnt").textContent = plural(list.length, "channel");
   const box = document.getElementById("chs");
   if (!list.length) { box.innerHTML = `<div class="empty">${catId === FAV ? "Tap ☆ on any channel to add it here." : "Nothing here yet."}</div>`; return; }
   box.innerHTML = list.map((c, i) => channelRow(c, i)).join("");
@@ -465,11 +462,10 @@ async function renderChannels(catId) {
 }
 function channelRow(c, i) {
   const nn = nowNext(c.id);
-  const pct = nn.now ? Math.min(100, (now() - nn.now.start) / (nn.now.end - nn.now.start) * 100) : 0;
   return `<div class="row" data-i="${i}" data-id="${c.id}">${logoBox(c.logo, c.name)}
     <div class="grow"><div class="title">${esc(c.name)}</div>
       <div class="meta now">${esc(nn.now ? nn.now.title : bareName(c))}</div>
-      <div class="progress"><i style="width:${pct}%"></i></div>
+      <div class="progress"><i style="width:${pct(nn.now)}%"></i></div>
       <div class="meta next">${nn.next ? `Next ${fmtTime(nn.next.start)} · ${esc(nn.next.title)}` : ""}</div></div>
     <button class="star ${isFav(c.id) ? "on" : ""}" data-star="${i}" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button></div>`;
 }
@@ -497,15 +493,6 @@ function onListClick(e) {
   const row = e.target.closest("[data-i]");
   if (row && box) play(box._list[+row.dataset.i], box._list);
 }
-// Hold a channel or programme in the guide: favourite it (and see what's on).
-document.addEventListener("contextmenu", (e) => {
-  const cell = e.target.closest(".guide [data-play], .guide [data-prog]");
-  if (!cell || player.picking) return;
-  e.preventDefault();
-  const ri = cell.dataset.play ?? cell.dataset.prog.split(":")[0];
-  const c = guide.list[+ri];
-  if (c) channelSheet(c, guide.list);
-});
 
 // ------------------------------------------------------------------ reminders: switch to a programme when it starts
 const reminders = {
@@ -527,15 +514,16 @@ const reminders = {
     ls.set("reminders", reminders.list);
     const r = due[due.length - 1];
     const c = S.all?.find((x) => x.id === r.chan.id) || [...S.byCat.values()].flat().find((x) => x.id === r.chan.id) || r.chan;
+    const list = S.byCat.get(c.cat) || [c]; // so Ch + / Ch − work after switching
     if (S.playing?.id === c.id && player.el) return toast(`🔔 ${r.title} is starting`);
     let n = 10;
     const d = dialog(`<h3>🔔 ${esc(r.title)}</h3><div class="dim">Starting now on ${esc(c.name)}. Switching in <b id="remN">${n}</b>…</div>`,
-      [["Stay here", () => clearInterval(t)], ["▶ Watch now", () => { clearInterval(t); play(c, [c]); }, true]]);
+      [["Stay here", () => clearInterval(t)], ["▶ Watch now", () => { clearInterval(t); play(c, list); }, true]]);
     const t = setInterval(() => {
       n--; const el = d.querySelector("#remN");
       if (!d.isConnected) return clearInterval(t);
       if (el) el.textContent = n;
-      if (n <= 0) { clearInterval(t); d.remove(); play(c, [c]); }
+      if (n <= 0) { clearInterval(t); d.remove(); play(c, list); }
     }, 1000);
     d.addEventListener("dismiss", () => clearInterval(t));
   },
@@ -547,21 +535,13 @@ function programDialog(c, p, list) {
     [[on ? "🔕 Cancel reminder" : "🔔 Remind me", () => reminders.toggle(c, p)], [`▶ Watch ${c.name.slice(0, 22)} now`, () => play(c, list), true]]);
 }
 
-// Hold a channel (or right-click): its options and what's coming up.
-document.addEventListener("contextmenu", (e) => {
-  const row = e.target.closest("[data-i]");
-  const box = row?.closest("[id=chs],[id=res]");
-  if (!row || !box) return;
-  e.preventDefault();
-  channelSheet(box._list[+row.dataset.i], box._list);
-});
 
 function channelSheet(c, list) {
   const items = (epgOf(c.id) || []).filter((p) => p.end > now()).slice(0, 8);
   sheet(`<div style="display:flex;gap:.8rem;align-items:center">${logoBox(c.logo, c.name)}<h3 style="margin:0">${esc(c.name)}</h3></div>
     <div class="game-btns"><button class="btn primary" data-s="watch">▶ Watch</button><button class="btn" data-s="fav">${isFav(c.id) ? "★ Remove favourite" : "☆ Favourite"}</button></div>
-    ${!items.length ? `<div class="section-label">On now</div><div class="kv"><div class="k"><span style="color:var(--live);font-weight:700">NOW</span></div><div><b>${esc(bareName(c))}</b></div></div>` : ""}
-    ${items.length ? `<div class="section-label">Coming up</div>${items.map((p, j) => `<div class="kv" ${p.start > now() ? `data-s="rem:${j}" tabindex="0" style="cursor:pointer"` : ""}><div class="k">${p.start <= now() ? '<span style="color:var(--live);font-weight:700">NOW</span>' : fmtTime(p.start)}</div><div class="grow"><b>${reminders.has(c, p) ? "🔔 " : ""}${esc(p.title)}</b><div class="small dim">${esc(p.desc).slice(0, 160)}</div></div>${p.start > now() ? `<span class="small accent">${reminders.has(c, p) ? "Reminder on" : "🔔 Remind"}</span>` : ""}</div>`).join("")}` : ""}`,
+    ${!items.length ? `<div class="section-label">On now</div><div class="kv"><div class="k">${NOW_TAG}</div><div><b>${esc(bareName(c))}</b></div></div>` : ""}
+    ${items.length ? `<div class="section-label">Coming up</div>${items.map((p, j) => `<div class="kv" ${p.start > now() ? `data-s="rem:${j}" tabindex="0" style="cursor:pointer"` : ""}><div class="k">${p.start <= now() ? NOW_TAG : fmtTime(p.start)}</div><div class="grow"><b>${reminders.has(c, p) ? "🔔 " : ""}${esc(p.title)}</b><div class="small dim">${esc(p.desc).slice(0, 160)}</div></div>${p.start > now() ? `<span class="small accent">${reminders.has(c, p) ? "Reminder on" : "🔔 Remind"}</span>` : ""}</div>`).join("")}` : ""}`,
   (k, close) => { close(); if (k === "watch") play(c, list); if (k === "fav") toggleFav(c); if (k.startsWith("rem:")) reminders.toggle(c, items[+k.slice(4)]); });
   loadEpg(c.id);
 }
@@ -575,7 +555,7 @@ const guide = {
   render() {
     const cat = guide.cat || S.lastGroup || S.cats.find((c) => !isAdultCat(c) && !S.hidden.includes(c.category_id))?.category_id || FAV;
     guide.cat = cat;
-    const name = cat === FAV ? "Favourites" : cat === REC ? "Recents" : S.cats.find((c) => c.category_id === cat)?.category_name || "";
+    const name = catName(cat);
     guide.start = Math.floor((now() - 30 * 60e3) / (30 * 60e3)) * 30 * 60e3;
     const slots = 24; // 12 hours
     const times = Array.from({ length: slots }, (_, i) => `<div class="t">${fmtTime(guide.start + i * 30 * 60e3)}</div>`).join("");
@@ -661,10 +641,9 @@ const guide = {
     const g = t.closest("[data-g]");
     if (g) {
       const id = g.dataset.g;
-      if (id === SPORTS) { home.drawer = false; return push({ type: "sports", tab: "now" }); }
-      const cat = S.cats.find((c) => c.category_id === id);
-      const go = () => { guide.cat = id; S.lastGroup = id; ls.set("lastGroup", id); home.drawer = false; guide.render(); setTimeout(focusFirst, 300); };
-      return cat && isAdultCat(cat) && !S.adultOpen ? askPin(go) : go();
+      home.drawer = false;
+      if (id === SPORTS) return push({ type: "sports", tab: "now" });
+      return openCat(id, () => { guide.cat = id; guide.render(); setTimeout(focusFirst, 300); });
     }
     const a = t.closest("[data-a]")?.dataset.a;
     const go = (c) => { if (!player.picking) return play(c, guide.list); player.pendingSecond = c; history.back(); };
@@ -705,8 +684,15 @@ const BUFFERS = {
   large: { maxBufferLength: 45, maxMaxBufferLength: 90, liveSyncDurationCount: 3, backBufferLength: 15, maxBufferSize: 120e6 },
   largest: { maxBufferLength: 90, maxMaxBufferLength: 150, liveSyncDurationCount: 4, backBufferLength: 20, maxBufferSize: 200e6 },
 };
+function detach(video) {
+  video._hls?.destroy();
+  video._hls = null;
+  video.removeAttribute("src");
+  video.load();
+}
 async function attach(video, c) {
-  if (video._hls) { video._hls.destroy(); video._hls = null; }
+  video._hls?.destroy();
+  video._hls = null;
   video.removeAttribute("src");
   const url = streamUrl(c.id, "m3u8");
   // hls.js wherever the browser can feed video itself (Chrome, Edge, Firefox, Android, TVs);
@@ -744,17 +730,23 @@ async function attach(video, c) {
 }
 
 const player = {
-  layout: "single", // single · side · pip · stack
+  el: null,
+  list: [],              // the channels Ch + / Ch − step through
+  game: null,            // the game this channel was opened for (offers 📌 Pin score)
+  layout: "single",      // single · side · big · pip · stack
+  audio: "main",         // which screen has the sound in Multiview
   controls: true,
   hideT: 0,
-  list: [],
-  el: null,
+  zoom: { z: 1, x: 0, y: 0 }, // Pinch to zoom
+  panned: false,
+  picking: false,        // choosing screen 2 in the guide
+  pendingSecond: null,
 };
 function play(c, list) {
   if (!c) return;
   if (S.playing && S.playing.id !== c.id) S.previous = S.playing;
   S.playing = c;
-  player.game = play.game || null; // the game this channel was opened for (offers 📌 Pin score)
+  player.game = play.game || null;
   play.game = null;
   player.list = list || player.list || [c];
   addRecent(c);
@@ -859,14 +851,13 @@ player.drawControls = function () {
   player.el?.classList.toggle("ctl", !!player.controls);
   if (!player.controls) { pc.innerHTML = `<button class="nav-btn p-back-only" data-k="back" aria-label="Back">‹</button>`; return; }
   const nn = nowNext(c.id);
-  const pct = nn.now ? Math.min(100, (now() - nn.now.start) / (nn.now.end - nn.now.start) * 100) : 0;
   const multi = player.layout !== "single";
   pc.innerHTML = `<div class="p-top"><button class="nav-btn" data-k="back" aria-label="Back">‹</button>${logoBox(c.logo, c.name)}
       <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
       <button class="p-fmt" data-k="format" aria-label="Picture format">▣ ${esc(FORMATS[player.format()].name)}</button>
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
-    <div class="p-bottom"><div class="p-bar"><i style="width:${pct}%"></i></div>
+    <div class="p-bottom"><div class="p-bar"><i style="width:${pct(nn.now)}%"></i></div>
       <div class="p-keys">
         <button class="p-key" data-k="guide"><span class="ic">☷</span>Guide</button>
         <button class="p-key" data-k="last"><span class="ic">↺</span>Last</button>
@@ -1035,7 +1026,7 @@ player.endPick = function () {
 };
 player.closeSecond = function () {
   const v = player.el.querySelector("video.second");
-  v._hls?.destroy(); v._hls = null; v.removeAttribute("src"); v.load();
+  detach(v);
   S.second = null;
   player.layout = "single";
   const one = player.el.querySelector("video.main").parentElement, two = v.parentElement;
@@ -1062,7 +1053,7 @@ player.swap = function () {
 };
 function stopPlayer() {
   if (!player.el) return;
-  player.el.querySelectorAll("video").forEach((v) => { v._hls?.destroy(); v.removeAttribute("src"); v.load(); });
+  player.el.querySelectorAll("video").forEach(detach);
   player.el.remove();
   player.el = null;
   clearTimeout(player.hideT);
@@ -1081,7 +1072,6 @@ function renderSearch() {
   const show = (title, list) => {
     res.innerHTML = list.length ? `<div class="section-label">${esc(title)}</div><div class="list">${list.map((c, i) => channelRow(c, i)).join("")}</div>` : `<div class="empty">Nothing found.</div>`;
     res._list = list;
-    res.id = "res";
     observeRows(res);
   };
   if (S.recents.length) show("Recent channels", S.recents);
@@ -1105,7 +1095,7 @@ function renderSearch() {
       const named = new Set(byName.map((c) => c.id));
       const byShow = all.filter((c) => !named.has(c.id) && (EPG.get(c.id)?.list || []).some((p) => p.end > now() && hit(p.title + " " + p.desc))).slice(0, 60);
       if (q.value.trim().toLowerCase() !== text) return;
-      show(`${byName.length + byShow.length} channel${byName.length + byShow.length === 1 ? "" : "s"}`, [...byName, ...byShow]);
+      show(plural(byName.length + byShow.length, "channel"), [...byName, ...byShow]);
       // Today's games in your sports whose teams or event match.
       if (S.sportsOn) {
         const games = (await loadScores().catch(() => [])).filter((g) => hit(g.event || `${g.away.full} ${g.away.name} ${g.home.full} ${g.home.name} ${g.lgName}`));
@@ -1225,6 +1215,14 @@ function sheet(html, onPick) {
   };
   return d;
 }
+// Run once when a sheet or dialog goes away: by tapping outside, pressing Back, or a "dismiss" event.
+function onClose(d, fn) {
+  let done = false;
+  const once = () => { if (!done) { done = true; d.remove(); fn(); } };
+  d.addEventListener("dismiss", once);
+  d.addEventListener("click", (e) => { if (e.target === d) once(); });
+  return once;
+}
 function pinDialog(title, done) {
   const d = dialog(`<h3>${esc(title)}</h3><input class="pin-input" id="pin" inputmode="numeric" maxlength="4" autocomplete="off">`, [["Cancel", null]]);
   const i = d.querySelector("#pin");
@@ -1284,6 +1282,21 @@ async function loadScores(force) {
   return scores.games;
 }
 const gameTitle = (g) => g.event || `${g.away.name} at ${g.home.name}`;
+const STATE_ORDER = { in: 0, pre: 1, post: 2 };
+const sortGames = (list) => [...list].sort((a, b) => (STATE_ORDER[a.state] ?? 3) - (STATE_ORDER[b.state] ?? 3) || a.start - b.start);
+// Clicks on game cards (Sports page and the Sports strip on the groups screen).
+async function onGameClick(e, refresh) {
+  const gk = e.target.closest("[data-gk]");
+  if (gk) {
+    const [k, i] = gk.dataset.gk.split(":"); const g = sportsView[+i];
+    if (k === "watch") return watchGame(g), true;
+    if (k === "feeds") return gameFeeds(g, await feedsFor(g).catch(() => [])), true;
+    if (k === "pin") { pinned.toggle(g); refresh(); return true; }
+  }
+  const card = e.target.closest("[data-game]");
+  if (card) { watchGame(sportsView[+card.dataset.game]); return true; }
+  return false;
+}
 // Every channel in the guide that names the game (both teams first, then either team's channel).
 async function feedsFor(g) {
   const all = await allChannels();
@@ -1312,7 +1325,7 @@ async function watchGame(g) {
 }
 function gameFeeds(g, feeds) {
   sheet(`<h3>${esc(gameTitle(g))}</h3>
-    <div class="dim small" style="margin-bottom:.6rem">${feeds.length ? `Showing on ${feeds.length} channel${feeds.length === 1 ? "" : "s"}. Pick another if one is down.` : "No channel in your guide names this right now."}${g.tv ? ` On TV: ${esc(g.tv)}.` : ""}</div>
+    <div class="dim small" style="margin-bottom:.6rem">${feeds.length ? `Showing on ${plural(feeds.length, "channel")}. Pick another if one is down.` : "No channel in your guide names this right now."}${g.tv ? ` On TV: ${esc(g.tv)}.` : ""}</div>
     <div class="list">${feeds.map((c, i) => `<div class="row" tabindex="0" data-s="${i}">${logoBox(c.logo, c.name)}<div class="grow"><div class="title">${esc(c.name)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>
     <div class="game-btns" style="margin-top:.7rem">${canPin(g) ? `<button class="btn" data-s="pin">${S.pinned?.id === g.id ? "Unpin score" : "📌 Pin score"}</button>` : ""}<button class="btn" data-s="search">🔍 Search the guide</button></div>`,
   (k, close) => {
@@ -1337,39 +1350,36 @@ function gameCard(g, i) {
     <div class="game-btns"><button class="btn primary" data-gk="watch:${i}">▶ Watch</button>${canPin(g) ? `<button class="btn" data-gk="pin:${i}">${S.pinned?.id === g.id ? "Unpin" : "📌 Pin"}</button>` : `<button class="btn" data-gk="feeds:${i}">Channels</button>`}</div></div>`;
 }
 function leaguePickerHtml() {
-  return `<div class="team-grid">${LEAGUES.map((l) => {
+  return `<div class="team-grid league-picker">${LEAGUES.map((l) => {
     const on = !S.leagues || S.leagues.includes(l[0]);
     return `<button class="team ${on ? "on" : ""}" data-lg="${l[0]}"><div style="font-size:1.8rem;margin-bottom:.3rem">${l[3]}</div>${on ? "✓ " : ""}${esc(l[1])}</button>`;
   }).join("")}</div>`;
 }
-function toggleLeague(id) {
-  const cur = S.leagues || LEAGUES.map((l) => l[0]);
+// Tapping a sport in any picker turns it on or off and redraws that picker in place.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest(".league-picker [data-lg]");
+  if (!b) return;
+  const id = b.dataset.lg, cur = S.leagues || LEAGUES.map((l) => l[0]);
   S.leagues = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
   ls.set("leagues", S.leagues);
   scores.at = 0;
-}
+  const grid = b.closest(".league-picker");
+  grid.outerHTML = leaguePickerHtml();
+  document.querySelector(`.league-picker [data-lg="${id}"]`)?.focus({ preventScroll: true });
+});
 // First launch: pick sports (no teams), or skip, or turn Sports off.
 function askSports(onDone) {
   const d = sheet(`<h3>Your sports</h3><div class="dim small" style="margin-bottom:.8rem">Tap the sports you want scores and live games for. Change them any time in Sports.</div>
-    <div id="lp">${leaguePickerHtml()}</div>
+    ${leaguePickerHtml()}
     <div class="game-btns" style="margin-top:1rem"><button class="btn primary" data-s="done">Done</button></div>`,
-  (k, close) => {
-    close();
+  (k, close) => { close(); finish(); });
+  onClose(d, () => {
     render();
     if (S.leagues && !S.leagues.length) toast("No sports picked yet. Add them any time in Sports → ✎ Your sports.");
-    if (onDone) onDone();
+    onDone?.();
   });
+  const finish = () => d.dispatchEvent(new Event("dismiss"));
   setTimeout(() => usingKeys && d.querySelector("[data-lg]")?.focus(), 0);
-  const quit = () => { render(); if (onDone) onDone(); };
-  d.addEventListener("dismiss", quit);
-  d.addEventListener("click", (e) => { if (e.target === d && onDone) onDone(); });
-  d.addEventListener("click", (e) => {
-    const b = e.target.closest("[data-lg]");
-    if (!b) return;
-    toggleLeague(b.dataset.lg);
-    d.querySelector("#lp").innerHTML = leaguePickerHtml();
-    d.querySelector(`[data-lg="${b.dataset.lg}"]`)?.focus();
-  });
 }
 async function renderSports(top) {
   const tab = top.tab || "now";
@@ -1387,26 +1397,14 @@ async function renderSports(top) {
     if (a === "search") return push({ type: "search" });
     const t = e.target.closest("[data-tab]");
     if (t) { top.tab = t.dataset.tab; return renderSports(top); }
-    const lgb = e.target.closest("[data-lg]");
-    if (lgb) { toggleLeague(lgb.dataset.lg); document.getElementById("sp").innerHTML = leaguePickerHtml(); return document.querySelector(`[data-lg="${lgb.dataset.lg}"]`)?.focus(); }
-    const gk = e.target.closest("[data-gk]");
-    if (gk) {
-      const [k, i] = gk.dataset.gk.split(":"); const g = sportsView[+i];
-      if (k === "watch") return watchGame(g);
-      if (k === "feeds") return gameFeeds(g, await feedsFor(g).catch(() => []));
-      if (k === "pin") { pinned.toggle(g); return renderSports(top); }
-    }
-    const card = e.target.closest("[data-game]");
-    if (card) return watchGame(sportsView[+card.dataset.game]);
+    onGameClick(e, () => renderSports(top));
   };
-  if (tab === "pick") { document.getElementById("sp").innerHTML = `<div class="dim small" style="margin:0 .2rem .7rem">Tap to turn a sport on or off.</div>` + leaguePickerHtml(); return; }
+  if (tab === "pick") { document.getElementById("sp").innerHTML = `<div class="dim small" style="margin:0 .2rem .7rem">Tap to turn a sport on or off.</div>${leaguePickerHtml()}`; return; }
   let games;
   try { games = await loadScores(); } catch (e) { document.getElementById("sp").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (S.stack[S.stack.length - 1] !== top || !document.getElementById("sp")) return;
   document.getElementById("upd").textContent = `Updated ${fmtTime(scores.at)}`;
-  const order = { in: 0, pre: 1, post: 2 };
-  let list = tab === "now" ? games.filter((g) => g.state === "in") : games;
-  list = [...list].sort((a, b) => (order[a.state] ?? 3) - (order[b.state] ?? 3) || a.start - b.start);
+  const list = sortGames(tab === "now" ? games.filter((g) => g.state === "in") : games);
   sportsView = list;
   document.getElementById("sp").innerHTML = list.length ? `<div class="games">${list.map(gameCard).join("")}</div>`
     : `<div class="empty">${tab === "now" ? "Nothing live in your sports right now. See Today for what's coming up." : "No games today in your sports."}</div>`;
@@ -1416,22 +1414,26 @@ async function renderSports(top) {
     const focused = document.activeElement?.dataset?.game ?? document.activeElement?.dataset?.gk;
     scores.at = 0;
     renderSports(top).then(() => { if (focused != null) document.querySelector(`[data-game="${focused}"],[data-gk="${focused}"]`)?.focus(); });
-  }, S.sportsMode ? 30e3 : 60e3);
+  }, 30e3);
 }
 let sportsView = [];
+// Hold (or right-click, or the remote's Menu key) a channel, guide cell or game for its options:
+// channels get Watch / Favourite / reminders, games get every channel showing them.
+const HOLD_SEL = "[data-game], [data-i], .guide [data-play], .guide [data-prog]";
 document.addEventListener("contextmenu", async (e) => {
-  const card = e.target.closest("[data-game]");
-  if (!card) return;
+  const el = e.target.closest(HOLD_SEL);
+  if (!el || player.picking) return;
   e.preventDefault();
-  const g = sportsView[+card.dataset.game];
-  gameFeeds(g, await feedsFor(g).catch(() => []));
+  if (el.dataset.game != null) { const g = sportsView[+el.dataset.game]; return gameFeeds(g, await feedsFor(g).catch(() => [])); }
+  if (el.dataset.i != null) { const box = el.closest("#chs, #res"); return box && channelSheet(box._list[+el.dataset.i], box._list); }
+  const c = guide.list[+(el.dataset.play ?? el.dataset.prog.split(":")[0])];
+  if (c) channelSheet(c, guide.list);
 });
-// Touch: hold a game or channel for its options. Android sends its own "contextmenu" on a long
-// press; iPhones don't, so this sends one when nothing else did.
+// Touch: Android sends its own "contextmenu" on a long press; iPhones don't, so this sends one.
 let holdT = 0, lastCtx = 0;
 document.addEventListener("contextmenu", () => { lastCtx = now(); }, true);
 document.addEventListener("touchstart", (e) => {
-  const card = e.target.closest("[data-game],[data-i],.guide [data-play],.guide [data-prog]");
+  const card = e.target.closest(HOLD_SEL);
   if (!card) return;
   holdT = setTimeout(() => {
     holdT = -1;
@@ -1446,14 +1448,14 @@ const pinned = {
   timer: 0,
   game: null,
   hidden: false,
-  toggle(g, quiet) {
+  toggle(g) {
     if (S.pinned?.id === g.id) { pinned.stop(); toast("Score unpinned"); return; }
     S.pinned = { id: g.id, lg: g.lg };
     ls.set("pinned", S.pinned);
     pinned.game = g;
     pinned.hidden = false;
     pinned.start();
-    if (!quiet) toast("Score pinned · tap it for options");
+    toast("Score pinned · drag to move, tap for options");
   },
   start() {
     clearInterval(pinned.timer);
@@ -1575,7 +1577,7 @@ function move(dir) {
     const b = el.getBoundingClientRect();
     const bcx = (b.left + b.right) / 2, bcy = (b.top + b.bottom) / 2;
     let main, side;
-    if (dir === "down") { if (b.top < a.bottom - 6) continue; main = b.top - a.bottom; side = Math.max(0, Math.max(a.left, b.left) - Math.min(a.right, b.right)) || 0; side = b.right < a.left || b.left > a.right ? Math.abs(bcx - acx) : 0; }
+    if (dir === "down") { if (b.top < a.bottom - 6) continue; main = b.top - a.bottom; side = b.right < a.left || b.left > a.right ? Math.abs(bcx - acx) : 0; }
     if (dir === "up") { if (b.bottom > a.top + 6) continue; main = a.top - b.bottom; side = b.right < a.left || b.left > a.right ? Math.abs(bcx - acx) : 0; }
     if (dir === "right") { if (b.left < a.right - 6) continue; main = b.left - a.right; side = b.bottom < a.top || b.top > a.bottom ? Math.abs(bcy - acy) : Math.abs(bcy - acy) / 4; }
     if (dir === "left") { if (b.right > a.left + 6) continue; main = a.left - b.right; side = b.bottom < a.top || b.top > a.bottom ? Math.abs(bcy - acy) : Math.abs(bcy - acy) / 4; }
@@ -1607,7 +1609,7 @@ document.addEventListener("keydown", (e) => {
       if (k === "ArrowUp" || k === "ArrowDown") { e.preventDefault(); return player.key(k === "ArrowUp" ? "up" : "down"); }
       if (k === "Enter" || k === "ArrowLeft" || k === "ArrowRight") { e.preventDefault(); player.controls = true; player.drawControls(); return player.el.querySelector(".p-key")?.focus(); }
     } else {
-      player.drawControls.keep?.();
+      player.drawControls.keep();
       if ((k === "ArrowUp" || k === "ArrowDown") && document.activeElement?.classList.contains("p-key")) {
         e.preventDefault();
         return player.key(k === "ArrowUp" ? "up" : "down");
@@ -1616,7 +1618,7 @@ document.addEventListener("keydown", (e) => {
   }
   if (k === "ContextMenu" || k === "Menu" || (k === "Enter" && e.repeat)) {
     const el = document.activeElement;
-    if (el?.matches?.("[data-i],[data-game],.guide [data-play],.guide [data-prog]")) { e.preventDefault(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); }
+    if (el?.matches?.(HOLD_SEL)) { e.preventDefault(); el.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })); }
     return;
   }
   const dirs = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" };
@@ -1631,23 +1633,22 @@ document.addEventListener("keydown", (e) => {
   }
 });
 
-// ------------------------------------------------------------------ start
+// ------------------------------------------------------------------ updates and start
 // Updates: the site is served from GitHub, so ask it for the newest config.js and compare versions.
 // Old tabs and installed copies that were opened before an update find out here.
 const vNum = (v) => String(v || "0").split(".").map(Number).reduce((a, n) => a * 1000 + (n || 0), 0);
 async function checkUpdate(manual) {
-  const st = document.getElementById("updState");
-  if (st) st.textContent = "Checking…";
+  const status = (t) => { const el = document.getElementById("updState"); if (el) el.textContent = t; };
+  status("Checking…");
   let latest = null;
   try {
     const t = await fetch(`config.js?check=${Date.now()}`, { cache: "no-store" }).then((r) => r.text());
     latest = t.match(/VERSION:\s*["']([\d.]+)["']/)?.[1];
-  } catch (e) { /* offline */ }
+  } catch { /* offline */ }
   const cur = CFG.VERSION;
-  const st2 = document.getElementById("updState");
-  if (!latest) { if (st2) st2.textContent = "Couldn't check right now."; return; }
-  if (vNum(latest) <= vNum(cur)) { if (st2) st2.textContent = `Up to date (${cur}).`; if (manual) toast(`You have the newest version (${cur})`); return; }
-  if (st2) st2.textContent = `Version ${latest} is available.`;
+  if (!latest) return status("Couldn't check right now.");
+  if (vNum(latest) <= vNum(cur)) { status(`Up to date (${cur}).`); if (manual) toast(`You have the newest version (${cur})`); return; }
+  status(`Version ${latest} is available.`);
   if (checkUpdate.asked && !manual) return;
   checkUpdate.asked = true;
   dialog(`<h3>Update available</h3><div class="dim">Envision ${esc(latest)} is out (you have ${esc(cur)}). Update now? It only takes a moment.</div>`,
@@ -1659,7 +1660,7 @@ async function applyUpdate() {
     const regs = await navigator.serviceWorker?.getRegistrations?.() || [];
     await Promise.all(regs.map((r) => r.update().catch(() => {})));
     for (const k of await caches.keys()) await caches.delete(k);
-  } catch (e) { /* ignore */ }
+  } catch { /* ignore */ }
   location.replace(location.pathname + "?v=" + Date.now() + location.hash);
 }
 setTimeout(() => checkUpdate(false), 4000);
@@ -1669,6 +1670,6 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && no
 (async function start() {
   if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
   if (!S.creds) return renderLogin();
-  $app.innerHTML = `<div class="login"><img class="logo" src="logo_square.png" alt="Envision"><div class="spinner" style="position:static;margin:1rem auto;width:2.4rem;height:2.4rem;border:.25rem solid var(--accent-dim);border-top-color:var(--accent);border-radius:50%;animation:spin .9s linear infinite"></div></div>`;
+  $app.innerHTML = `<div class="login"><img class="logo" src="logo_square.png" alt="Envision"><div class="spinner"></div></div>`;
   try { await signIn(); } catch (e) { renderLogin(e.message); }
 })();
