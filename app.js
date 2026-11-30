@@ -508,6 +508,7 @@ async function groupSports() {
   let games = [];
   try { games = await loadScores(); } catch { /* shows "No games" */ }
   if (!document.getElementById("gsports")) return;
+  games = shown(games);
   const live = games.filter((g) => g.state === "in");
   // Above the groups: live games, otherwise only what starts in the next 24 hours (the Sports page has the rest).
   const list = sortGames(live.length ? live : games.filter((g) => g.state === "pre" && !g.tbd && g.start < now() + 864e5)).slice(0, 12);
@@ -1644,6 +1645,18 @@ function loadScores(force) {
     }).finally(() => { scores.p = null; });
   return scores.p;
 }
+// Games you dismissed (✕ on a card): kept out of the Sports row and the Sports page.
+const hiddenGames = {
+  list: ls.get("hiddenGames", []).filter((x) => x.start > Date.now() - 2 * 864e5),
+  has: (g) => hiddenGames.list.some((x) => x.id === g.id),
+  hide(g) {
+    hiddenGames.list.push({ id: g.id, start: g.start });
+    ls.set("hiddenGames", hiddenGames.list);
+    if (reminders.hasGame(g)) reminders.remove("game:" + g.id);
+  },
+  showAll() { hiddenGames.list = []; ls.set("hiddenGames", []); },
+};
+const shown = (games) => games.filter((g) => !hiddenGames.has(g));
 const gameTitle = (g) => g.event || `${g.away.name} at ${g.home.name}`;
 const STATE_ORDER = { in: 0, pre: 1, post: 2 };
 // ---- My teams: followed teams' games come first, are highlighted, and get a reminder by themselves.
@@ -1717,7 +1730,7 @@ function pickTeams(onDone, first) {
 function autoRemind(games) {
   const done = new Set(ls.get("autoRem", []));
   // Your own reminders win: a team game that clashes with one is left alone (no prompt).
-  const fresh = games.filter((g) => g.state === "pre" && !g.tbd && g.start > now() && isMine(g) && !done.has(g.id));
+  const fresh = games.filter((g) => g.state === "pre" && !g.tbd && !hiddenGames.has(g) && g.start > now() && isMine(g) && !done.has(g.id));
   fresh.forEach((g) => done.add(g.id));
   ls.set("autoRem", [...done].slice(-300));
   const add = fresh.filter((g) => !reminders.hasGame(g) && !reminders.clash(reminders.forGame(g)).length);
@@ -1737,6 +1750,7 @@ async function onGameClick(e, refresh) {
     if (k === "pin") { pinned.toggle(g); refresh(); return true; }
     if (k === "remind") { reminders.toggleGame(g, refresh); return true; }
     if (k === "stats") return gameDetails(g), true;
+    if (k === "hide") { hiddenGames.hide(g); toast(`Hidden: ${gameTitle(g)}. Show it again at the bottom of Sports → Today.`); refresh(); return true; }
   }
   const card = e.target.closest("[data-game]");
   if (card) { const g = sportsView[+card.dataset.game]; g.state === "in" ? watchGame(g) : gameDetails(g); return true; }
@@ -1938,7 +1952,7 @@ const canPin = (g) => S.sportsOn && g && !g.event && g.state !== "post";
 function gameCard(g, i) {
   const live = g.state === "in";
   const when = g.state === "pre" ? whenText(g) : esc(g.detail);
-  const head = `<div class="hd"><span>${isMine(g) ? '<span class="accent">★</span> ' : ""}${g.icon} ${esc(g.lgName.toUpperCase())}</span><span class="${live ? "st" : ""}">${live ? '<span class="pill">LIVE</span>' : ""}${when}</span></div>`;
+  const head = `<div class="hd"><span>${isMine(g) ? '<span class="accent">★</span> ' : ""}${g.icon} ${esc(g.lgName.toUpperCase())}</span><span class="${live ? "st" : ""}">${live ? '<span class="pill">LIVE</span>' : ""}${when}</span><button class="g-x" data-gk="hide:${i}" aria-label="Hide this game" title="Hide this game">✕</button></div>`;
   const body = g.event ? `<div class="tm"><div class="n" style="font-size:1.05rem">${esc(g.event)}</div></div>` : (() => {
     const team = (t, o) => `<div class="tm ${g.state === "post" && +t.score < +o.score ? "lose" : ""}">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : ""}<div class="n">${esc(t.name)}<div class="rec">${esc(t.rec)}</div></div><div class="sc">${g.state === "pre" ? "" : esc(t.score)}</div></div>`;
     return team(g.away, g.home) + team(g.home, g.away);
@@ -2000,6 +2014,7 @@ async function renderSports(top) {
     if (a === "back") return back();
     if (a === "search") return push({ type: "search" });
     if (a === "teams") return pickTeams(() => renderSports(top));
+    if (a === "unhide") { hiddenGames.showAll(); return renderSports(top); }
     const t = e.target.closest("[data-tab]");
     if (t) { top.tab = t.dataset.tab; return renderSports(top); }
     const uf = e.target.closest("[data-unfollow]");
@@ -2018,11 +2033,13 @@ async function renderSports(top) {
   try { games = await loadScores(); } catch (e) { document.getElementById("sp").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
   if (S.stack[S.stack.length - 1] !== top || !document.getElementById("sp")) return;
   document.getElementById("upd").textContent = `Updated ${fmtTime(scores.at)}`;
-  const list = sortGames(tab === "now" ? games.filter((g) => g.state === "in") : games);
+  const inTab = tab === "now" ? games.filter((g) => g.state === "in") : games;
+  const list = sortGames(shown(inTab)), hid = inTab.length - list.length;
   sportsView = list;
   const sp = document.getElementById("sp");
-  sp.innerHTML = list.length ? `<div class="games">${list.map(gameCard).join("")}</div>`
-    : `<div class="empty">${tab === "now" ? "Nothing live in your sports right now. See Today for what's coming up." : "No games today in your sports."}</div>`;
+  sp.innerHTML = (list.length ? `<div class="games">${list.map(gameCard).join("")}</div>`
+    : `<div class="empty">${tab === "now" ? "Nothing live in your sports right now. See Today for what's coming up." : "No games today in your sports."}</div>`)
+    + (hid ? `<div class="hidden-note small dim">${plural(hid, "hidden game")} <button class="chip small-chip" data-a="unhide">Show again</button></div>` : "");
   fillOdds(sp);
   clearTimeout(renderSports.t);
   renderSports.t = setTimeout(() => {
