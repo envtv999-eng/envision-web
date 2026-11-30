@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.7 · 2026-11-30
+- Mini player (⇲ next to picture format): the channel keeps playing in a small window over your other apps
+- Phone lock screen, mini player and Bluetooth show what's on; ⏮ ⏭ change channel
+
 ## 4.6 · 2026-11-30
 - Sports opens on All games
 - Playing now is now My teams: your teams' games plus events (UFC, racing, golf) in your sports

@@ -1,4 +1,5 @@
 [
+  {"v": "4.7", "date": "2026-11-30", "items": ["Mini player (⇲ next to picture format): the channel keeps playing in a small window over your other apps", "Phone lock screen, mini player and Bluetooth show what's on; ⏮ ⏭ change channel"]},
   {"v": "4.6", "date": "2026-11-30", "items": ["Sports opens on All games", "Playing now is now My teams: your teams' games plus events (UFC, racing, golf) in your sports", "The red dot on My teams shows only when one of them is live"]},
   {"v": "4.5", "date": "2026-11-30", "items": ["Player: channel up and down are round buttons floating on the right", "Player: Last channel, Recents and Settings are icon buttons"]},
   {"v": "4.4", "date": "2026-11-30", "items": ["Settings → App: Hide status bar and navigation bar (full screen on Android)", "Full screen stays on: if your phone drops it (Back gesture, switching apps), the next tap brings it back"]},

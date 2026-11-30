@@ -1059,6 +1059,8 @@ player.build = function () {
   document.body.appendChild(el);
   player.el = el;
   const v = el.querySelector("video.main");
+  // Back from the mini player: some phones pause when its window closes, so keep playing here.
+  v.addEventListener("leavepictureinpicture", () => setTimeout(() => { if (!document.hidden && player.el) v.play().catch(() => {}); }, 300));
   ["waiting", "playing", "canplay"].forEach((ev) => v.addEventListener(ev, () => document.getElementById("spin")?.classList.toggle("hidden", ev !== "waiting")));
   el.addEventListener("click", (e) => {
     const main = el.querySelector("video.main");
@@ -1142,13 +1144,45 @@ function swipeHint(el) {
   const close = (e) => { e.stopPropagation(); e.preventDefault(); h.remove(); document.removeEventListener("click", close, true); document.removeEventListener("keydown", close, true); };
   setTimeout(() => { document.addEventListener("click", close, true); document.addEventListener("keydown", close, true); }, 300);
 }
+// ---- Mini player: the channel keeps playing in a small window over other apps (Picture-in-Picture).
+// On Android, Chrome and the installed app step back to the home screen, as if Home was pressed.
+const audioVideo = () => player.el?.querySelector("video.audio") || player.el?.querySelector("video.main");
+const miniOK = () => document.pictureInPictureEnabled || !!document.createElement("video").webkitSupportsPresentationMode;
+async function miniPlayer() {
+  const v = audioVideo();
+  if (!v) return;
+  if (document.pictureInPictureElement) return document.exitPictureInPicture().catch(() => {});
+  if (v.readyState < 1) return toast("Wait for the channel to start, then try again");
+  try {
+    if (v.requestPictureInPicture) await v.requestPictureInPicture();
+    else v.webkitSetPresentationMode("picture-in-picture");
+    v.muted = false;
+    player.controls = false;
+    player.drawControls();
+  } catch { toast("This browser can't show a mini player"); }
+}
+// What's playing, for the mini player, the lock screen and Bluetooth: ⏮ ⏭ change channel.
+function mediaInfo(c) {
+  const ms = navigator.mediaSession;
+  if (!ms || !window.MediaMetadata) return;
+  const nn = nowNext(c.id);
+  ms.metadata = new MediaMetadata({ title: nn.now?.title || c.name, artist: c.name, album: "Envision", artwork: c.logo ? [{ src: c.logo, sizes: "512x512" }] : [] });
+  if (mediaInfo.set) return;
+  mediaInfo.set = true;
+  const on = (a, fn) => { try { ms.setActionHandler(a, fn); } catch { /* not supported */ } };
+  on("nexttrack", () => player.el && player.step(1));
+  on("previoustrack", () => player.el && player.step(-1));
+  on("play", () => audioVideo()?.play());
+  on("pause", () => audioVideo()?.pause());
+}
 player.tune = function (c) {
   if (castTV.send(c)) { loadEpg(c.id).then(() => player.drawControls()); return player.drawControls(); }
   const v = player.el.querySelector("video.main");
   document.getElementById("pmsg").classList.add("hidden");
   document.getElementById("spin").classList.remove("hidden");
   attach(v, c);
-  loadEpg(c.id).then(() => player.drawControls());
+  mediaInfo(c);
+  loadEpg(c.id).then(() => { player.drawControls(); if (S.playing === c) mediaInfo(c); });
   player.drawControls();
 };
 player.failed = function (video, c) {
@@ -1175,6 +1209,7 @@ player.drawControls = function () {
       <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
       ${castTV.ready || castTV.airplay || castTV.session ? `<button class="icon-btn ${castTV.session ? "on" : ""}" data-k="cast" aria-label="${castTV.session ? "Casting: tap to stop" : "Cast to TV"}" title="${castTV.session ? "Casting" : "Cast to TV"}">📺</button>` : ""}
       <button class="icon-btn" data-k="format" aria-label="Picture format: ${esc(FORMATS[player.format()].name)}" title="Picture format: ${esc(FORMATS[player.format()].name)}">▣</button>
+      ${miniOK() ? `<button class="icon-btn" data-k="mini" aria-label="Mini player" title="Mini player: keep watching over other apps">⇲</button>` : ""}
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
     <div class="p-chs"><button class="p-ch" data-k="up" aria-label="Channel up" title="Channel up">▲</button><button class="p-ch" data-k="down" aria-label="Channel down" title="Channel down">▼</button></div>
@@ -1225,6 +1260,7 @@ player.key = function (k) {
     case "last": return S.previous ? play(S.previous, player.list) : toast("No earlier channel yet");
     case "pin": pinned.toggle(player.game); break;
     case "format": return player.formatSheet();
+    case "mini": return miniPlayer();
     case "cast": return castTV.pick();
     case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
     case "full": ls.set("fullscreen", !document.fullscreenElement); goFullscreen(true); break;
@@ -1441,6 +1477,7 @@ player.swap = function () {
 };
 function stopPlayer() {
   if (!player.el) return;
+  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   player.el.querySelectorAll("video").forEach(detach);
   player.el.remove();
   player.el = null;
