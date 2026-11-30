@@ -344,10 +344,11 @@ async function signIn() {
   await loadCategories();
   render();
   if (S.pinned) pinned.start();
-  if (!ls.get("setup2", false)) firstLaunch();
+  if (!ls.get("setup2", false)) { ls.set("seenVersion", CFG.VERSION); firstLaunch(); }
   else {
     openStart();
     rotateHint();
+    changelog.afterUpdate();
   }
   loadHls(); // ready before the first channel
 }
@@ -502,6 +503,12 @@ const home = {
   },
 };
 
+// From the player: back to the home screen in one step, then the guide.
+function toGuide(cat) {
+  const n = S.stack.length;
+  n ? history.go(-n) : back();
+  setTimeout(() => showGuide(cat), 150);
+}
 // The guide, also when the phone is upright (then it has a ☷ button back to the lists).
 function showGuide(cat) {
   if (cat) guide.cat = cat;
@@ -676,7 +683,7 @@ function channelRow(c, i) {
   const nn = nowNext(c.id);
   return `<div class="row" data-i="${i}" data-id="${c.id}">${logoBox(c.logo, c.name)}
     <div class="grow"><div class="title">${esc(c.name)}</div>
-      <div class="meta now">${esc(nn.now ? nn.now.title : bareName(c))}</div>
+      <div class="meta now ${nn.now ? "on" : ""}">${esc(nn.now ? nn.now.title : bareName(c))}</div>
       <div class="progress"><i style="width:${pct(nn.now)}%"></i></div>
       <div class="meta next">${nn.next ? `Next ${fmtTime(nn.next.start)} · ${esc(nn.next.title)}` : ""}</div></div>
     <button class="star ${isFav(c.id) ? "on" : ""}" data-star="${i}" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button></div>`;
@@ -1052,11 +1059,11 @@ player.build = function () {
     // Multiview: tapping the silent screen gives it the sound (and the channel buttons).
     const scr = e.target.closest(".scr");
     if (scr && player.layout !== "single" && !scr.querySelector("video").classList.contains("audio")) return player.setAudio(scr.querySelector("video").classList.contains("second") ? "second" : "main");
-    if (player.panned) { player.panned = false; return; }
+    if (player.panned || player.swiped) { player.panned = player.swiped = false; return; }
     player.controls = !player.controls;
     player.drawControls();
   });
-  let y0 = null, pinch = null, pan = null;
+  let y0 = null, x0 = null, pinch = null, pan = null;
   const pinchOn = () => player.format() === "pinch" && player.layout === "single";
   el.addEventListener("touchstart", (e) => {
     if (e.target.closest("#pc button, .pinned")) { y0 = null; return; }
@@ -1065,7 +1072,7 @@ player.build = function () {
       pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: player.zoom.z };
       y0 = null; pan = null; return;
     }
-    y0 = e.touches[0].clientY;
+    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
     pan = pinchOn() && player.zoom.z > 1.01 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, ox: player.zoom.x, oy: player.zoom.y } : null;
   }, { passive: true });
   el.addEventListener("touchmove", (e) => {
@@ -1083,9 +1090,13 @@ player.build = function () {
     if (pinch) { if (e.touches.length < 2) { pinch = null; player.panned = true; } return; }
     pan = null;
     if (y0 == null) return;
-    const dy = e.changedTouches[0].clientY - y0;
-    if (Math.abs(dy) > 80) player.key(dy < 0 ? "up" : "down");
+    // Swipes: up = next channel down the group, down = the one above, right = guide, left = last channel.
+    const dy = e.changedTouches[0].clientY - y0, dx = e.changedTouches[0].clientX - x0;
     y0 = null;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) < 70) return;
+    player.swiped = true; // not a tap: leave the controls as they are
+    if (Math.abs(dy) > Math.abs(dx)) player.key(dy < 0 ? "down" : "up");
+    else player.key(dx > 0 ? "guide" : "last");
   });
   // Mouse wheel zooms too when Pinch to zoom is chosen; double-click resets it.
   el.addEventListener("wheel", (e) => {
@@ -1100,8 +1111,26 @@ player.build = function () {
   player.drawControls();
   pinned.draw();
   castTV.load();
+  swipeHint(el);
   setTimeout(focusFirst, 0);
 };
+// The first time the player opens in a session (touch screens): how to swipe. Any tap closes it.
+function swipeHint(el) {
+  let seen = false;
+  try { seen = sessionStorage.getItem("env.swipeHint"); sessionStorage.setItem("env.swipeHint", "1"); } catch { /* ignore */ }
+  if (seen || !matchMedia("(pointer: coarse)").matches) return;
+  const h = document.createElement("div");
+  h.className = "p-hint";
+  h.innerHTML = `<b>Swipe to get around</b>
+    <div><span>↑</span> Swipe up: next channel down the list</div>
+    <div><span>↓</span> Swipe down: channel above in the list</div>
+    <div><span>→</span> Swipe right: open the guide</div>
+    <div><span>←</span> Swipe left: last channel you watched</div>
+    <div class="small dim tap">Tap anywhere to close</div>`;
+  el.appendChild(h);
+  const close = (e) => { e.stopPropagation(); e.preventDefault(); h.remove(); document.removeEventListener("click", close, true); document.removeEventListener("keydown", close, true); };
+  setTimeout(() => { document.addEventListener("click", close, true); document.addEventListener("keydown", close, true); }, 300);
+}
 player.tune = function (c) {
   if (castTV.send(c)) { loadEpg(c.id).then(() => player.drawControls()); return player.drawControls(); }
   const v = player.el.querySelector("video.main");
@@ -1189,8 +1218,9 @@ player.key = function (k) {
     case "cast": return castTV.pick();
     case "fav": toggleFav(player.audio === "second" && S.second ? S.second : S.playing); break;
     case "full": goFullscreen(true); break;
-    case "guide": back(); setTimeout(showGuide, 60); return;
-    case "recents": back(); setTimeout(() => showGuide(REC), 60); return;
+    // Guide (button or swipe right): close the player and any lists under it, open the guide on this channel's group.
+    case "guide": return toGuide(S.cats.some((x) => x.category_id === S.playing?.cat) ? S.playing.cat : null);
+    case "recents": return toGuide(REC);
     case "settings": back(); setTimeout(() => push({ type: "settings", section: "playback" }), 60); return;
     case "multi": return player.pickSecond();
     case "single": player.closeSecond(); break;
@@ -1509,6 +1539,7 @@ function renderSettings(section, focusSel) {
       <div class="kv"><div class="k">Version</div><div>Envision web ${esc(CFG.VERSION || "")}</div></div>
       ${row(isStandalone() ? "Installed on this device" : "Install on this device", isStandalone() ? "Opens like an app from your home screen." : "Add Envision to your home screen or computer.", `<button class="btn small-btn" data-set="install">${isStandalone() ? "Info" : "Install"}</button>`)}
       ${row("Updates", `<span id="updState">Checks for a newer version each time it opens.</span>`, `<button class="btn small-btn" data-set="update">Check now</button>`)}
+      ${row("Changelog", "What changed in each version.", `<button class="btn small-btn" data-set="changelog">Show</button>`)}
       ${row("Clean site cache", `<span id="cacheSize">Checking how much is stored…</span><br>Removes saved app files and loaded guide data, then reloads. Your login, favourites and settings stay.`, `<button class="btn small-btn" data-set="cache">Clean</button>`)}
       ${row("Restart initial setup", "Runs the first-time questions again. You choose what to keep.", `<button class="btn small-btn" data-set="restart">Restart</button>`)}</div>
   </div>`;
@@ -1554,6 +1585,7 @@ function renderSettings(section, focusSel) {
         [["Cancel", null], ["Clear", () => { reminders.list = reminders.list.filter((r) => !r.chan); reminders.save(); toast("Programme reminders cleared"); again("guide", "[data-jump=guide]"); }, true]]);
     }
     if (k === "cache") return cleanCache();
+    if (k === "changelog") return changelog.show();
     if (k === "restart") return restartSetup();
     if (k === "speed") return speedTest();
     if (k === "update") return checkUpdate(true);
@@ -2450,6 +2482,24 @@ document.addEventListener("keydown", (e) => {
 // Updates: the site is served from GitHub, so ask it for the newest config.js and compare versions.
 // Old tabs and installed copies that were opened before an update find out here.
 const vNum = (v) => String(v || "0").split(".").map(Number).reduce((a, n) => a * 1000 + (n || 0), 0);
+// ---- Changelog: changelog.json in the GitHub repo, shown after an update and from Settings → App.
+const changelog = {
+  load: (fresh) => fetch(`changelog.json?v=${fresh ? Date.now() : CFG.VERSION}`, { cache: fresh ? "no-store" : "default" }).then((r) => r.json()).catch(() => []),
+  html: (list) => list.map((e) => `<div class="cl-ver"><b>Version ${esc(e.v)}</b><span class="dim small"> · ${esc(new Date(e.date + "T12:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }))}</span></div>
+    <ul class="cl-list">${e.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`).join(""),
+  async show(since) {
+    const all = await changelog.load(), list = since ? all.filter((e) => vNum(e.v) > vNum(since) && vNum(e.v) <= vNum(CFG.VERSION)) : all;
+    if (!list.length) return since ? null : toast("Couldn't load the changelog right now");
+    // A centred box, clear of the toasts at the bottom of the screen.
+    dialog(`<h3>${since ? `What's new in ${esc(CFG.VERSION)}` : "Changelog"}</h3><div class="cl-box">${changelog.html(list)}</div>`, [[since ? "Got it" : "Close", null, true]]);
+  },
+  // After an update: the changes since the version this device had before (new installs: nothing).
+  afterUpdate() {
+    const seen = ls.get("seenVersion", null);
+    ls.set("seenVersion", CFG.VERSION);
+    if (seen && vNum(seen) < vNum(CFG.VERSION)) setTimeout(() => changelog.show(seen), 1200);
+  },
+};
 async function checkUpdate(manual) {
   const status = (t) => { const el = document.getElementById("updState"); if (el) el.textContent = t; };
   status("Checking…");
@@ -2464,7 +2514,9 @@ async function checkUpdate(manual) {
   status(`Version ${latest} is available.`);
   if (checkUpdate.asked && !manual) return;
   checkUpdate.asked = true;
-  dialog(`<h3>Update available</h3><div class="dim">Envision ${esc(latest)} is out (you have ${esc(cur)}). Update now? It only takes a moment.</div>`,
+  const news = (await changelog.load(true)).filter((e) => vNum(e.v) > vNum(cur)).slice(0, 3);
+  dialog(`<h3>Update available</h3><div class="dim">Envision ${esc(latest)} is out (you have ${esc(cur)}). Update now? It only takes a moment.</div>
+    ${news.length ? `<div class="cl-box">${changelog.html(news)}</div>` : ""}`,
     [["Later", null], ["Update", () => applyUpdate(), true]]);
 }
 async function applyUpdate() {

@@ -1,0 +1,105 @@
+# Envision TV web: changelog
+
+Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
+
+## 4.0 · 2026-11-30
+- Swipe on the player (phones): up for the next channel, down for the one before, right for the guide, left for the last channel
+- Channel name and what's on now at the top of the player in portrait too
+- What's on now is in bold in channel lists
+- What's new: see the changes after each update, and any time in Settings → App → Changelog
+
+## 3.9 · 2026-11-30
+- Finished games leave the Sports feed 15 hours after they start, instead of staying all week
+
+## 3.8 · 2026-11-30
+- Text size is now the first step of setup
+- Restart initial setup (Settings → App), choosing what to keep
+- Clean site cache (Settings → App), with how much is stored
+- Clear programme reminders (Settings → Guide)
+- Stay signed in on this device: untick it on a shared TV or computer
+
+## 3.7 · 2026-11-30
+- Faster, tidier code under the hood
+- Sports: the Today tab is now All games
+
+## 3.6 · 2026-11-30
+- Hide games you don't care about with ✕; bring them back at the bottom of Sports
+
+## 3.5 · 2026-11-30
+- Skip picking sports or teams at setup: set them later in Settings → Sports
+
+## 3.4 · 2026-11-30
+- No more off-season games months away
+- The Sports row on the home screen shows the next 24 hours
+
+## 3.3 · 2026-11-30
+- Playoffs: the round and the series score on game cards and in Stats
+
+## 3.2 · 2026-11-30
+- Upcoming games show their date and start time (or Time TBD)
+
+## 3.1 · 2026-11-30
+- Turning the phone switches between lists and the guide every time
+
+## 3.0 · 2026-11-30
+- Guide channel column sits flush with the screen edge
+- Two reminders at the same time? Choose which to keep
+
+## 2.9 · 2026-11-30
+- Pick your teams league by league
+- Sports listed by North American popularity
+- Pick favourite teams at setup
+
+## 2.8 · 2026-11-30
+- All sports settings in one place; Sports mode off hides every sports feature
+- Remote: reach Check now for updates
+
+## 2.7 · 2026-11-30
+- Reorder groups from the guide menu and Settings
+
+## 2.6 · 2026-11-30
+- Choose your start screen
+- Data saver for mobile data
+- Reorder favourites and groups
+- Live scores in the guide
+- My teams: follow teams, their games come first with a reminder
+
+## 2.5 · 2026-11-30
+- The guide no longer jumps sideways when moving up and down
+
+## 2.4 · 2026-11-30
+- Text size from 80% to 135%
+- Arrow keys move line by line
+
+## 2.2 · 2026-11-30
+- DraftKings odds on every game card
+
+## 2.1 · 2026-11-29
+- Back closes stats and other panels
+
+## 1.9 · 2026-11-29
+- Game stats, box scores, standings and odds
+- Game reminders that switch to the game
+- Cast and AirPlay to your TV
+
+## 1.5 · 2026-11-29
+- Hold a channel to add it to favourites
+- Programme reminders
+- Install as an app from Settings
+- Checks for updates
+
+## 1.4 · 2026-11-29
+- Picture format: Fit, Fill, Zoom, Stretch, Pinch to zoom
+
+## 1.3 · 2026-11-29
+- Pin a game's score on screen and drag it anywhere
+- Full screen for the whole app
+
+## 1.2 · 2026-11-29
+- First-time setup
+- Show or hide groups
+- Sports above your groups
+- New Multiview
+
+## 1.0 · 2026-11-29
+- Envision TV on the web: live TV, guide, favourites, search and sports

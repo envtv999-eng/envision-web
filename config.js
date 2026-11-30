@@ -6,5 +6,5 @@ window.ENVISION = {
   SERVER: "https://4d4d.fans:2096",
   RENEW_URL: "https://tv360.company.site/products",
   DISCORD_URL: "https://discord.gg/TfB8TTU8vk",
-  VERSION: "3.9",
+  VERSION: "4.0",
 };
