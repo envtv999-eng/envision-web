@@ -736,7 +736,7 @@ const reminders = {
     const k = "game:" + g.id;
     if (g.tbd && !reminders.hasGame(g)) return toast("No start time yet. Set a reminder once it's announced");
     if (reminders.hasGame(g)) { reminders.remove(k); toast("Reminder removed"); after?.(); }
-    else reminders.set(reminders.forGame(g), () => { toast(`🔔 Will switch to ${gameTitle(g)} at ${whenText(g)}`); after?.(); });
+    else reminders.set(reminders.forGame(g), () => { toast(`🔔 Will switch to ${gameTitle(g)} ${isMine(g) ? `2 minutes before ${whenText(g)}` : `at ${whenText(g)}`}`); after?.(); });
   },
   forGame: (g) => ({ k: "game:" + g.id, start: g.start, title: gameTitle(g), game: g }),
   clash: (r) => reminders.list.filter((x) => x.start === r.start && x.k !== r.k),
@@ -758,14 +758,16 @@ const reminders = {
     reminders.set({ k, start: p.start, title: p.title, chan: { id: c.id, name: c.name, logo: c.logo, cat: c.cat } },
       () => { toast(`🔔 Will switch to ${c.name} at ${fmtTime(p.start)}`); guide.redrawRows(); });
   },
+  // Games of teams you follow: the reminder comes 2 minutes before the start.
+  early: (r) => (r.game && isMine(r.game) ? 2 * 60e3 : 0),
   check() {
     // Game reminders belong to Sports mode: with it off they don't go off.
-    const due = reminders.list.filter((r) => r.start <= now() + 5e3 && r.start > now() - 10 * 60e3 && (S.sportsOn || !r.game));
+    const due = reminders.list.filter((r) => r.start - reminders.early(r) <= now() + 5e3 && r.start > now() - 10 * 60e3 && (S.sportsOn || !r.game));
     if (!due.length) return;
     reminders.list = reminders.list.filter((r) => !due.includes(r));
     reminders.save();
     const r = due[due.length - 1];
-    if (r.game) return reminders.countdown(r.title, "Starting now. Switching to the best channel", () => watchGame(r.game));
+    if (r.game) return reminders.countdown(r.title, reminders.early(r) ? "Starts in 2 minutes. Switching to the best channel" : "Starting now. Switching to the best channel", () => watchGame(r.game));
     const c = [...(S.all || []), ...[...S.byCat.values()].flat()].find((x) => x.id === r.chan.id) || r.chan;
     const list = S.byCat.get(c.cat) || [c]; // so Ch + / Ch − work after switching
     if (S.playing?.id === c.id && player.el) return toast(`🔔 ${r.title} is starting`);
@@ -2007,7 +2009,7 @@ function autoRemind(games) {
   if (!add.length) return;
   add.forEach((g) => reminders.list.push(reminders.forGame(g)));
   reminders.save();
-  toast(add.length === 1 ? `🔔 Reminder set: ${gameTitle(add[0])}, ${whenText(add[0])}` : `🔔 Reminders set for ${add.length} of your teams' games`);
+  toast(add.length === 1 ? `🔔 Reminder set: ${gameTitle(add[0])}, ${whenText(add[0])} (2 minutes before)` : `🔔 Reminders set for ${add.length} of your teams' games, 2 minutes before each`);
 }
 const sortGames = (list) => [...list].sort((a, b) => (isMine(b) - isMine(a)) || (STATE_ORDER[a.state] ?? 3) - (STATE_ORDER[b.state] ?? 3) || a.start - b.start);
 // Clicks on game cards (Sports page and the Sports strip on the groups screen).

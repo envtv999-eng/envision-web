@@ -2,6 +2,9 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.0 · 2026-11-30
+- Games of teams you follow: the reminder comes 2 minutes before the start, then switches to the best channel
+
 ## 4.9 · 2026-11-30
 - Swipes that start at the top or bottom edge are left to your phone, so you can pull down the status bar or swipe up for Home without changing channel
 
