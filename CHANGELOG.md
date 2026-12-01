@@ -2,6 +2,15 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.6 · 2026-11-30
+- Turning off auto reminders for My teams now removes only the reminders Envision set, never ones you set yourself
+- Restart setup keeping your teams but not reminders: your teams' games get their auto reminders again
+- Keeping groups in Restart setup now works even when every group is shown
+- Player: the first tap after a swipe now shows the buttons (it was ignored)
+- Swipe tips box: closing the player before tapping no longer swallows your next tap
+- Pinning a score from a game card no longer reloads the whole Sports page
+- Code cleanup and tidier notes
+
 ## 5.5 · 2026-11-30
 - Restart initial setup: nothing is kept unless you tick it, and kept choices skip their setup question (text size, groups, sports, teams)
 

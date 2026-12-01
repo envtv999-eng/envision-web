@@ -396,7 +396,6 @@ function goFullscreen(toggle) {
   if (document.fullscreenElement) return toggle && document.exitFullscreen().catch(() => {});
   document.documentElement.requestFullscreen?.({ navigationUI: "hide" }).catch(() => {});
 }
-// "Full screen every time": browsers only allow it after a tap or key press, so the first one does it.
 // Full screen (setup or Settings): hides the phone's status bar and navigation bar. Phones drop full
 // screen after a Back gesture or switching apps, and a page may only ask for it on a tap or key,
 // so every tap or key while it's off asks again.
@@ -445,7 +444,7 @@ async function firstLaunch(keep = {}) {
   // Restart setup: a step is skipped when you kept its choice and there is one saved.
   const kept = {
     size: keep.size && ls.get("size", null) !== null,
-    groups: keep.groups && (S.hidden.length > 0 || S.groupOrder.length > 0),
+    groups: keep.groups && (ls.get("hiddenGroups", null) !== null || S.groupOrder.length > 0),
     sports: keep.sports && ls.get("sportsOn", null) !== null && (!S.sportsOn || S.leagues?.length > 0),
     teams: keep.teams && S.myTeams.length > 0,
   };
@@ -502,10 +501,10 @@ function pickGroups(onDone, first) {
       const id = cats[+k.slice(2)].category_id;
       S.hidden = S.hidden.includes(id) ? S.hidden.filter((x) => x !== id) : [...S.hidden, id];
     }
-    ls.set("hiddenGroups", S.hidden);
     keepPlace(d, k, () => { d.querySelector("#pg").innerHTML = body(); });
   });
   const finish = onClose(d, () => {
+    ls.set("hiddenGroups", S.hidden); // saved even when nothing changed: "keep groups" knows you chose
     if (S.hidden.includes(S.lastGroup)) { S.lastGroup = null; ls.del("lastGroup"); guide.cat = null; }
     render();
     onDone?.();
@@ -721,7 +720,7 @@ function observeRows(box) {
   }, { rootMargin: "300px" });
   box.querySelectorAll(".row").forEach((r) => io.observe(r));
 }
-let searchGames = [];
+let searchGames = [], sportsView = []; // the games behind the cards on screen (search, Sports page and strip)
 function onListClick(e) {
   if (e.target.closest("[data-a=reorderfavs]")) return reorderFavs();
   if (e.target.closest(".reordering")) return;
@@ -1057,7 +1056,7 @@ const player = {
   controls: true,
   hideT: 0,
   zoom: { z: 1, x: 0, y: 0 }, // Pinch to zoom (scale, then the pan in px)
-  panned: false,
+  noTap: 0,              // just after a swipe, pan or pinch: a click then isn't a tap
   picking: false,        // choosing screen 2 in the guide
   pendingSecond: null,
 };
@@ -1104,7 +1103,7 @@ player.build = function () {
     // Multiview: tapping the silent screen gives it the sound (and the channel buttons).
     const scr = e.target.closest(".scr");
     if (scr && player.layout !== "single" && !scr.querySelector("video").classList.contains("audio")) return player.setAudio(scr.querySelector("video").classList.contains("second") ? "second" : "main");
-    if (player.panned || player.swiped) { player.panned = player.swiped = false; return; }
+    if (now() < player.noTap) return; // the end of a swipe, pan or pinch, not a tap
     player.controls = !player.controls;
     player.drawControls();
   });
@@ -1129,11 +1128,11 @@ player.build = function () {
       player.zoom.x = pan.ox + (e.touches[0].clientX - pan.x);
       player.zoom.y = pan.oy + (e.touches[0].clientY - pan.y);
       player.applyFormat();
-      t0 = null; player.panned = true;
+      t0 = null; player.noTap = now() + 400;
     }
   }, { passive: true });
   el.addEventListener("touchend", (e) => {
-    if (pinch) { if (e.touches.length < 2) { pinch = null; player.panned = true; } return; }
+    if (pinch) { if (e.touches.length < 2) { pinch = null; player.noTap = now() + 400; } return; }
     pan = null;
     if (!t0) return;
     // Swipes: up = next channel down the group, down = the one above, right = guide, left = last channel.
@@ -1143,7 +1142,7 @@ player.build = function () {
     const sideways = Math.abs(dx) > Math.abs(dy);
     // Swipes that start at a screen edge belong to the phone: Back (sides), the status bar (top), Home (bottom).
     if (sideways ? (x < EDGE || x > innerWidth - EDGE) : (y < EDGE || y > innerHeight - EDGE)) return;
-    player.swiped = true; // not a tap: leave the controls as they are
+    player.noTap = now() + 400; // not a tap: leave the controls as they are
     if (!sideways) player.key(dy < 0 ? "down" : "up");
     else player.key(dx > 0 ? "guide" : "last");
   });
@@ -1176,7 +1175,11 @@ function swipeHint(el) {
     <div><span>←</span> Swipe left: last channel you watched</div>
     <div class="small dim tap">Tap anywhere to close</div>`;
   el.appendChild(h);
-  const close = (e) => { e.stopPropagation(); e.preventDefault(); h.remove(); document.removeEventListener("click", close, true); document.removeEventListener("keydown", close, true); };
+  const close = (e) => {
+    document.removeEventListener("click", close, true); document.removeEventListener("keydown", close, true);
+    if (!h.isConnected) return; // the player closed first: this tap or key is a normal one
+    e.stopPropagation(); e.preventDefault(); h.remove();
+  };
   setTimeout(() => { document.addEventListener("click", close, true); document.addEventListener("keydown", close, true); }, 300);
 }
 // ---- Mini player: the channel keeps playing in a small window over other apps (Picture-in-Picture).
@@ -1318,7 +1321,7 @@ player.key = function (k) {
     case "up": return player.step(-1);
     case "down": return player.step(1);
     case "last": return S.previous ? play(S.previous, player.list) : toast("No earlier channel yet");
-    case "pin": pinned.toggle(player.game); break;
+    case "pin": return pinned.toggle(player.game); // redraws the buttons
     case "format": return player.formatSheet();
     case "mini": return miniPlayer();
     case "cast": return castTV.pick();
@@ -1675,10 +1678,9 @@ function renderSettings(section, focusSel) {
       const on = flip("autoRemOn", true);
       if (on) { ls.del("autoRem"); autoRemind(scores.games); } // set them for games already listed
       else {
-        // Off: remove the reminders Envision set by itself (yours stay).
-        const auto = new Set(ls.get("autoRem", []));
+        // Off: remove the reminders Envision set by itself (yours stay, even for your teams' games).
         const before = reminders.list.length;
-        reminders.list = reminders.list.filter((r) => !(r.game && auto.has(r.game.id)));
+        reminders.list = reminders.list.filter((r) => !r.auto);
         reminders.save();
         toast(`Auto reminders off${before > reminders.list.length ? `: removed ${plural(before - reminders.list.length, "reminder")}` : ""}`);
       }
@@ -1781,7 +1783,7 @@ function restartSetup() {
   const keep = Object.fromEntries(KEEPS.map(([k]) => [k, false])); // nothing kept unless you tick it
   const body = () => `<h3>Restart initial setup</h3><div class="dim small" style="margin-bottom:.7rem">Runs the first-time questions again. Tick what to keep: it stays saved and its question is skipped. Your login and start screen always stay.</div>
     <div class="list">${KEEPS.filter(([k]) => k !== "pin" || S.adultPin).map(([k, label]) => `<div class="row" data-s="${k}"><div class="badge">${keep[k] ? "✓" : ""}</div><div class="grow"><div class="title">${esc(label)}</div><div class="meta">${keep[k] ? "Keep" : "Start over"}</div></div></div>`).join("")}</div>
-    <div class="small dim" style="margin:.6rem .2rem 0">Also back to normal: buffer, data saver, picture format, Multiview layout, pinned score, hidden games.</div>
+    <div class="small dim" style="margin:.6rem .2rem 0">Also back to normal: buffer, data saver, picture format, Multiview layout, pinned score, hidden games, sports snooze.</div>
     <div class="game-btns sticky-btns" style="margin-top:1rem"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="go">Restart setup</button></div>`;
   const d = sheet(body(), (k, close) => {
     if (k === "cancel") return close();
@@ -1800,7 +1802,7 @@ function resetSetup(keep) {
   RESET_ALWAYS.forEach((x) => ls.del(x));
   ls.del("setup2");
   Object.assign(S, savedPrefs(), { adultOpen: false, stack: [] }); // back to the kept (or first-start) values
-  if (!keep.reminders) reminders.list = [];
+  if (!keep.reminders) { reminders.list = []; ls.del("autoRem"); } // your teams' games get their auto reminders again
   applySize();
   pinned.stop();
   hiddenGames.list = [];
@@ -2049,7 +2051,7 @@ function autoRemind(games) {
   ls.set("autoRem", [...done].slice(-300));
   const add = fresh.filter((g) => !reminders.hasGame(g) && !reminders.clash(reminders.forGame(g)).length);
   if (!add.length) return;
-  add.forEach((g) => reminders.list.push(reminders.forGame(g)));
+  add.forEach((g) => reminders.list.push({ ...reminders.forGame(g), auto: true }));
   reminders.save();
   toast(add.length === 1 ? `🔔 Reminder set: ${gameTitle(add[0])}, ${whenText(add[0])} (2 minutes before)` : `🔔 Reminders set for ${add.length} of your teams' games, 2 minutes before each`);
 }
@@ -2061,7 +2063,7 @@ async function onGameClick(e, refresh) {
     const [k, i] = gk.dataset.gk.split(":"); const g = sportsView[+i];
     if (k === "watch") return watchGame(g), true;
     if (k === "feeds") return gameFeeds(g, await feedsFor(g).catch(() => [])), true;
-    if (k === "pin") { pinned.toggle(g); refresh(); return true; }
+    if (k === "pin") return pinned.toggle(g), true; // its buttons update themselves
     if (k === "remind") { reminders.toggleGame(g, refresh); return true; }
     if (k === "stats") return gameDetails(g), true;
     if (k === "hide") { hiddenGames.hide(g); toast(`Hidden: ${gameTitle(g)}. Show it again at the bottom of Sports → All games.`); refresh(); return true; }
@@ -2340,7 +2342,7 @@ async function renderSports(top) {
     const teams = S.myTeams.length ? `<div class="choices">${S.myTeams.map((t, i) => `<button class="chip on team-chip" data-unfollow="${i}">${t.logo ? `<img src="${esc(t.logo)}" alt="">` : ""}${esc(t.name)} ✕</button>`).join("")}</div>`
       : `<div class="dim small">None yet. Tap ✎ Edit to pick teams, or ☆ Follow in any game's 📊 Stats.</div>`;
     document.getElementById("sp").innerHTML = `<div class="sec-head plain"><span class="section-label">★ My teams</span><span class="grow"></span><button class="chip small-chip" data-a="teams">✎ Edit</button></div>${teams}
-      <div class="small dim" style="margin:.3rem .2rem .2rem">Their games come first, are highlighted, and get a reminder by themselves.</div>
+      <div class="small dim" style="margin:.3rem .2rem .2rem">Their games come first and are highlighted${ls.get("autoRemOn", true) ? ", and get a reminder 2 minutes before" : ""}.</div>
       <div class="section-label">Sports</div><div class="dim small" style="margin:0 .2rem .7rem">Tap to turn a sport on or off.</div>${leaguePickerHtml()}`;
     return;
   }
@@ -2367,7 +2369,6 @@ async function renderSports(top) {
     renderSports(top).then(() => { if (focused != null) document.querySelector(`[data-game="${focused}"],[data-gk="${focused}"]`)?.focus(); });
   }, 30e3);
 }
-let sportsView = [];
 // Hold (or right-click, or the remote's Menu key) a channel, guide cell or game for its options:
 // channels get Watch / Favourite / reminders, games get every channel showing them.
 const HOLD_SEL = "[data-game], [data-i], .guide [data-play], .guide [data-prog]";
@@ -2394,7 +2395,7 @@ document.addEventListener("touchstart", (e) => {
 document.addEventListener("touchmove", () => clearTimeout(holdT), { passive: true });
 document.addEventListener("touchend", (e) => { clearTimeout(holdT); if (holdT === -1) { e.preventDefault(); holdT = 0; } });
 
-// A live score pinned on screen (tap it for Watch, Unpin or Hide).
+// A live score pinned on screen (tap it for Stats, Unpin or Watch).
 const pinned = {
   timer: 0,
   game: null,
@@ -2622,8 +2623,6 @@ document.addEventListener("keydown", (e) => {
 });
 
 // ------------------------------------------------------------------ updates and start
-// Updates: the site is served from GitHub, so ask it for the newest config.js and compare versions.
-// Old tabs and installed copies that were opened before an update find out here.
 const vNum = (v) => String(v || "0").split(".").map(Number).reduce((a, n) => a * 1000 + (n || 0), 0);
 // ---- Changelog: changelog.json in the GitHub repo, shown after an update and from Settings → App.
 const changelog = {
@@ -2643,6 +2642,8 @@ const changelog = {
     if (seen && vNum(seen) < vNum(CFG.VERSION)) setTimeout(() => changelog.show(seen), 1200);
   },
 };
+// Updates: the site is served from GitHub, so ask it for the newest config.js and compare versions.
+// Old tabs and installed copies that were opened before an update find out here.
 async function checkUpdate(manual) {
   const status = (t) => { const el = document.getElementById("updState"); if (el) el.textContent = t; };
   status("Checking…");
