@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.4 · 2026-11-30
+- Pinned score: Unpin from the score now updates every Pin button (cards, Stats, player), so you can pin again
+- Pinned score: Hide is replaced by 📊 Stats, a quick look that closes with any tap
+
 ## 5.3 · 2026-11-30
 - Reminders come one at a time: if two go off together, the second waits until you close the first
 - Restart initial setup also clears a sports snooze

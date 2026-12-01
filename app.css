@@ -355,3 +355,6 @@ html.keys .p-ch:focus { background: var(--accent); color: #00131f; outline: none
 .mini-bar .mb-ic { color: var(--accent); font-size: 1.3rem; }
 .mini-bar .grow { flex: 1; min-width: 0; }
 .mini-bar b, .mini-bar .dim { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Stats from the pinned score: a quick look, any tap closes it */
+.peek .game-btns, .peek [data-s^="follow:"] { display: none; }
+.peek .sheet::after { content: "Tap anywhere to close"; display: block; text-align: center; color: var(--dim); font-size: .8rem; margin-top: .8rem; }

@@ -2089,7 +2089,7 @@ function gameFeeds(g, feeds) {
   sheet(`<h3>${esc(gameTitle(g))}</h3>
     <div class="dim small" style="margin-bottom:.6rem">${feeds.length ? `Showing on ${plural(feeds.length, "channel")}. Pick another if one is down.` : "No channel in your guide names this right now."}${g.tv ? ` On TV: ${esc(g.tv)}.` : ""}</div>
     <div class="list">${feeds.map((c, i) => `<div class="row" tabindex="0" data-s="${i}">${logoBox(c.logo, c.name)}<div class="grow"><div class="title">${esc(c.name)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>
-    <div class="game-btns" style="margin-top:.7rem">${canPin(g) ? `<button class="btn" data-s="pin">${pinLabel(g)}</button>` : ""}<button class="btn" data-s="search">🔍 Search the guide</button></div>`,
+    <div class="game-btns" style="margin-top:.7rem">${canPin(g) ? `<button class="btn" data-s="pin" data-pinid="${esc(g.id)}">${pinLabel(g)}</button>` : ""}<button class="btn" data-s="search">🔍 Search the guide</button></div>`,
   (k, close) => {
     close();
     if (k === "pin") return pinned.toggle(g);
@@ -2181,7 +2181,8 @@ function oddsHtml(p, live) {
       ${p.total ? `<tr><td>Total</td><td>${esc(pick(p.total.over).line ?? "–")} ${esc(pick(p.total.over).odds ?? "")}</td><td>${esc(pick(p.total.under).line ?? "–")} ${esc(pick(p.total.under).odds ?? "")}</td><td class="dim">${esc(p.total.over?.open?.line ?? "")}</td></tr>` : ""}
     </table>${p.details ? `<div class="small dim">${esc(p.details)}${p.overUnder != null ? ` · O/U ${esc(p.overUnder)}` : ""}</div>` : ""}`;
 }
-async function gameDetails(g) {
+// peek: opened from the pinned score; a quick look that any tap closes.
+async function gameDetails(g, peek) {
   const d = sheet(`<div id="gd"><h3>${esc(gameTitle(g))}</h3><div class="empty">Loading…</div></div>`, (k, close) => {
     if (k === "watch") { close(); return watchGame(g); }
     if (k === "remind") { reminders.toggleGame(g, draw); return; }
@@ -2189,6 +2190,7 @@ async function gameDetails(g) {
     if (k.startsWith("follow:")) { toggleTeam(g.lg, k.endsWith("0") ? g.away : g.home); return draw(); }
   });
   d.querySelector(".sheet").classList.add("wide");
+  if (peek) { d.classList.add("peek"); d.addEventListener("click", () => d.remove()); }
   let sum = null, timer = 0;
   const draw = () => {
     const box = d.querySelector("#gd");
@@ -2232,7 +2234,7 @@ async function gameDetails(g) {
     box.innerHTML = `<h3>${esc(gameTitle(g))}</h3>
       <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${st.state === "pre" || !st.state ? whenText(g) : esc(st.shortDetail || st.detail || "")}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
       ${g.event ? "" : `<div class="choices follow">${[g.away, g.home].map((t, i) => { const on = following(g.lg, t.id); return `<button class="chip ${on ? "on" : ""}" data-s="follow:${i}">${on ? "★ Following" : "☆ Follow"} ${esc(t.name)}</button>`; }).join("")}</div>`}
-      <div class="game-btns">${st.state === "pre" ? `<button class="btn" data-s="remind">${reminders.hasGame(g) ? "🔔 Reminder set" : "🔔 Remind me"}</button>` : ""}<button class="btn primary" data-s="watch">▶ Watch</button>${canPin(g) && live ? `<button class="btn" data-s="pin">${pinLabel(g)}</button>` : ""}</div>
+      <div class="game-btns">${st.state === "pre" ? `<button class="btn" data-s="remind">${reminders.hasGame(g) ? "🔔 Reminder set" : "🔔 Remind me"}</button>` : ""}<button class="btn primary" data-s="watch">▶ Watch</button>${canPin(g) && live ? `<button class="btn" data-s="pin" data-pinid="${esc(g.id)}">${pinLabel(g)}</button>` : ""}</div>
       ${series}
       ${lines}
       ${odds}
@@ -2267,7 +2269,7 @@ function gameCard(g, i) {
     ${g.event || g.state === "post" ? "" : `<div class="ft odds" data-odds="${i}">${oddsLine(g)}</div>`}
     <div class="game-btns">${g.state === "pre"
       ? `<button class="btn ${reminders.hasGame(g) ? "on" : ""}" data-gk="remind:${i}">${reminders.hasGame(g) ? "🔔 Set" : "🔔 Remind"}</button>`
-      : `<button class="btn primary" data-gk="watch:${i}">▶ Watch</button>`}${canPin(g) && g.state === "in" ? `<button class="btn" data-gk="pin:${i}">${pinLabel(g, true)}</button>` : ""}<button class="btn" data-gk="stats:${i}">📊 ${g.state === "post" ? "Box score" : "Stats"}</button></div></div>`;
+      : `<button class="btn primary" data-gk="watch:${i}">▶ Watch</button>`}${canPin(g) && g.state === "in" ? `<button class="btn" data-gk="pin:${i}" data-pinid="${esc(g.id)}" data-short>${pinLabel(g, true)}</button>` : ""}<button class="btn" data-gk="stats:${i}">📊 ${g.state === "post" ? "Box score" : "Stats"}</button></div></div>`;
 }
 function leaguePickerHtml() {
   return `<div class="team-grid league-picker">${LEAGUES.map((l) => {
@@ -2385,15 +2387,19 @@ document.addEventListener("touchend", (e) => { clearTimeout(holdT); if (holdT ==
 const pinned = {
   timer: 0,
   game: null,
-  hidden: false,
   toggle(g) {
     if (S.pinned?.id === g.id) { pinned.stop(); toast("Score unpinned"); return; }
     S.pinned = { id: g.id, lg: g.lg };
     ls.set("pinned", S.pinned);
     pinned.game = g;
-    pinned.hidden = false;
     pinned.start();
+    pinned.changed();
     toast("Score pinned · drag to move, tap for options");
+  },
+  // Pin / Unpin buttons on screen (cards, Stats, the player) follow the change wherever it was made.
+  changed() {
+    document.querySelectorAll("[data-pinid]").forEach((b) => { b.textContent = pinLabel({ id: b.dataset.pinid }, "short" in b.dataset); });
+    if (player.el && !player.mini) player.drawControls();
   },
   start() {
     clearInterval(pinned.timer);
@@ -2412,11 +2418,12 @@ const pinned = {
     S.pinned = null; pinned.game = null;
     ls.set("pinned", null);
     document.querySelector(".pinned")?.remove();
+    pinned.changed();
   },
   draw() {
     document.querySelector(".pinned")?.remove();
     const g = pinned.game;
-    if (!g || pinned.hidden || !S.sportsOn) return;
+    if (!g || !S.sportsOn) return;
     const el = document.createElement("div");
     el.className = "pinned";
     el.innerHTML = `<span class="live-dot" style="margin:0"></span>${g.away.logo ? `<img src="${esc(g.away.logo)}" alt="">` : ""}${esc(g.away.abbr)} ${esc(g.away.score)} – ${esc(g.home.score)} ${esc(g.home.abbr)}${g.home.logo ? `<img src="${esc(g.home.logo)}" alt="">` : ""}<span class="clk">${esc(g.detail)}</span>`;
@@ -2443,7 +2450,7 @@ const pinned = {
     el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
     el.addEventListener("click", (e) => { if (moved) { e.stopImmediatePropagation(); moved = false; } }, true);
     el.onclick = () => dialog(`<h3>${esc(gameTitle(g))}</h3><div class="dim">${esc(g.detail)}</div>`,
-      [["Hide", () => { pinned.hidden = true; el.remove(); }], ["Unpin", () => pinned.stop()], ["▶ Watch", () => watchGame(g), true]]);
+      [["📊 Stats", () => gameDetails(g, true)], ["Unpin", () => pinned.stop()], ["▶ Watch", () => watchGame(g), true]]);
     (player.el || document.body).appendChild(el);
     if (pos) place(pos.x * innerWidth, pos.y * innerHeight);
   },
