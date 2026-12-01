@@ -285,7 +285,7 @@ history.pushState({ depth: 0 }, "");
 
 // ------------------------------------------------------------------ rendering
 function render() {
-  setTimeout(focusFirst, 0);
+  setTimeout(() => { focusFirst(); guidePreview.update(); }, 0);
   if (!S.creds || !S.account) return renderLogin();
   const top = topScreen();
   if (top?.type === "player") return; // the player draws itself over everything
@@ -569,7 +569,7 @@ function openGroup(id) {
 function renderGroups() {
   $app.innerHTML = `
   <div class="topbar"><img class="brand" src="header_logo.png" alt="Envision"><h1></h1>
-    <button class="icon-btn" data-a="search" aria-label="Search">🔍</button>
+    ${liveBtn()}<button class="icon-btn" data-a="search" aria-label="Search">🔍</button>
     <button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>
   <div class="page">
     <div class="hint-card" data-a="guide"><span style="font-size:1.4rem">📱</span><div class="grow"><b>Turn your phone sideways for the full guide</b><div class="small dim">Or tap here</div></div><span class="chev">›</span></div>
@@ -587,6 +587,7 @@ function renderGroups() {
     const g = e.target.closest("[data-g]");
     if (g) return openGroup(g.dataset.g);
     const a = e.target.closest("[data-a]")?.dataset.a;
+    if (a === "live") return resumeLive();
     if (a === "search") push({ type: "search" });
     if (a === "settings") push({ type: "settings" });
     if (a === "guide") showGuide();
@@ -856,7 +857,7 @@ const guide = {
       <div class="guide-head"><button class="nav-btn" data-a="drawer" aria-label="Groups">☰</button><span class="grp" data-a="drawer">${esc(name)} ▾</span><span class="spacer"></span>
         ${pick ? `<span class="pick-note">Pick screen 2</span><button class="btn small-btn" data-a="cancelpick">Cancel</button>` : `
         ${guide.forced ? `<button class="icon-btn" data-a="list" aria-label="List view" title="List view">☷</button>` : ""}
-        <button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button>`}</div>
+        ${liveBtn()}<button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button>`}</div>
       <div class="guide-scroll" id="gs"><div class="guide-grid" id="gg"><div class="g-times"><div class="corner"></div>${times}</div><div id="rows"><div class="empty">Loading…</div></div><div class="now-line" id="nl"></div></div></div>
       <button class="btn small-btn g-now-btn" data-a="now">◉ Now</button></div>
       ${home.drawer ? guide.drawerHtml() : ""}`;
@@ -864,10 +865,11 @@ const guide = {
     guide.fill(cat);
     if (S.sportsOn && now() - scores.at > 60e3) loadScores().then(() => guide.redrawRows()).catch(() => {});
     pinned.draw();
+    guidePreview.update();
   },
   drawerHtml() {
     return `<div class="drawer-back" data-a="closedrawer"></div><div class="drawer">
-      ${player.picking ? `<div class="tools"><span class="pick-note">Screen 2 · pick a group</span></div>` : `<div class="tools"><img class="brand" src="header_logo.png" alt="Envision"><span class="spacer"></span><button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>`}
+      ${player.picking ? `<div class="tools"><span class="pick-note">Screen 2 · pick a group</span></div>` : `<div class="tools"><img class="brand" src="header_logo.png" alt="Envision"><span class="spacer"></span>${liveBtn()}<button class="icon-btn" data-a="search" aria-label="Search">🔍</button><button class="icon-btn" data-a="settings" aria-label="Settings">⚙</button></div>`}
       ${player.picking ? "" : `<div class="drawer-sub"><span class="section-label">Groups</span><button class="chip small-chip" data-a="reorder">⇅ Reorder</button></div>`}
       <div id="dgroups">${groupRows().filter((g) => !(player.picking && g.id === SPORTS)).map((g) => `<div class="item ${g.id === guide.cat ? "on" : ""}" data-g="${esc(g.id)}" ${g.icon ? "" : `data-key="${esc(g.id)}"`}>${g.icon ? esc(g.icon) + " " : ""}${esc(g.name)}${g.adult ? " 🔒" : ""}</div>`).join("")}</div></div>`;
   },
@@ -945,6 +947,7 @@ const guide = {
     if (a === "cancelpick") return history.back();
     if (a === "drawer") { home.drawer = true; guide.render(); return focusFirst(); }
     if (a === "closedrawer") { home.drawer = false; return guide.render(); }
+    if (a === "live") return resumeLive();
     if (a === "search") { home.drawer = false; return push({ type: "search" }); }
     if (a === "settings") { home.drawer = false; return push({ type: "settings" }); }
     if (a === "now") return guide.placeNow(true);
@@ -1039,7 +1042,7 @@ async function attach(video, c) {
   video.play().catch(() => {
     // The browser wants a tap before playing with sound: start muted, show "Tap for sound".
     video.muted = true;
-    video.play().then(() => toast("Tap the picture for sound")).catch(() => {});
+    video.play().then(() => video._fail || toast("Tap the picture for sound")).catch(() => {});
   });
 }
 
@@ -1074,6 +1077,7 @@ function play(c, list) {
 const zoomTo = (z) => { player.zoom.z = Math.max(1, Math.min(4, z)); player.applyFormat(); };
 const resetZoom = () => { player.zoom = { z: 1, x: 0, y: 0 }; player.applyFormat(); };
 player.build = function () {
+  guidePreview.stop(); // one stream at a time: the full player takes over
   document.querySelector(".player")?.remove();
   const el = document.createElement("div");
   el.className = "player";
@@ -1270,6 +1274,7 @@ player.tune = function (c) {
   player.drawControls();
 };
 player.failed = function (video, c) {
+  if (video._fail) return video._fail();
   if (video.classList.contains("second")) {
     video.parentElement.querySelector(".tag").textContent = "2 · not playing";
     return toast(`${c.name} isn't playing right now. Use Change screen 2 to pick another.`);
@@ -1570,6 +1575,61 @@ function stopPlayer() {
   player.picking = false;
 }
 
+// ---- Live preview in the guide (Settings → Guide, off by default). Sideways, the channel you last
+// watched keeps playing in the guide's top right corner: as tall as the top of the screen to the
+// bottom of the first row (so it grows with the text size), 16:9. Tap it to watch full screen.
+// It sits above the groups menu, so it isn't dimmed, and stays live while the guide redraws.
+const lastLive = () => S.playing || S.recents[0] || null;
+// Back to that channel, full screen (from the preview or the 📺 button), closing the groups menu.
+function resumeLive() {
+  const c = lastLive();
+  if (!c) return;
+  home.drawer = false;
+  play(c, player.list?.some((x) => x.id === c.id) ? player.list : guidePreview.list.length ? guidePreview.list : [c]);
+}
+// With the preview off (or upright): a 📺 button left of Search does the same.
+const liveBtn = () => (lastLive() && !(ls.get("guidePreview", false) && home.guideMode())
+  ? `<button class="icon-btn" data-a="live" aria-label="Back to ${esc(lastLive().name)}" title="Back to ${esc(lastLive().name)}">📺</button>` : "");
+const guidePreview = {
+  el: null, id: null, list: [],
+  channel() {
+    const on = ls.get("guidePreview", false) && home.guideMode() && !player.el && !topScreen() && document.querySelector("#app .guide");
+    return on ? lastLive() : null;
+  },
+  update() {
+    const c = guidePreview.channel();
+    if (!c) return guidePreview.stop();
+    let el = guidePreview.el;
+    if (!el) {
+      el = guidePreview.el = document.createElement("div");
+      el.className = "guide-pv";
+      el.innerHTML = `<video playsinline autoplay></video><div class="pv-msg hidden"></div><div class="pv-name"></div>`;
+      el.querySelector("video")._fail = () => { const m = el.querySelector(".pv-msg"); m.textContent = "Not playing right now"; m.classList.remove("hidden"); };
+      el.onclick = resumeLive;
+      document.body.appendChild(el);
+    }
+    // Size: top of the screen to the bottom of the guide's first row.
+    const gs = document.getElementById("gs"), rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+    const h = Math.round(gs.getBoundingClientRect().top + (2.2 + 4) * rem), w = Math.round(h * 16 / 9);
+    el.style.height = h + "px"; el.style.width = w + "px";
+    document.querySelector(".guide-head").style.paddingRight = `calc(${w}px + .6rem)`; // Search and Settings move left
+    el.querySelector(".pv-name").textContent = c.name;
+    if (guidePreview.id !== c.id) {
+      guidePreview.id = c.id;
+      guidePreview.list = player.list?.some((x) => x.id === c.id) ? player.list : [c];
+      el.querySelector(".pv-msg").classList.add("hidden");
+      attach(el.querySelector("video"), c);
+    }
+  },
+  stop() {
+    if (!guidePreview.el) return;
+    detach(guidePreview.el.querySelector("video"));
+    guidePreview.el.remove();
+    guidePreview.el = null; guidePreview.id = null;
+    document.querySelector(".guide-head")?.style.removeProperty("padding-right");
+  },
+};
+
 // ------------------------------------------------------------------ search
 function renderSearch() {
   $app.innerHTML = `<div class="topbar"><button class="nav-btn" data-a="back" aria-label="Back">‹</button>
@@ -1647,6 +1707,7 @@ function renderSettings(section, focusSel) {
       ${row("Text size", "Words, buttons, the guide and Settings. 100% is normal.", sizeStepper("data-size", "small-btn"))}
       ${S.size !== 100 ? `<button class="chip" data-size="reset">Back to 100%</button>` : ""}
       ${row("Programme reminders", progReminders().length ? `${plural(progReminders().length, "reminder")} set` : "None set. Tap a show that hasn't started to set one.", progReminders().length ? `<button class="btn small-btn" data-set="clearrem">Clear</button>` : "", 'style="margin-top:.8rem"')}
+      ${row("Live preview in the guide", "Sideways: the channel you last watched keeps playing in the top right corner of the guide. Tap it to watch full screen.", sw(ls.get("guidePreview", false), "preview"), 'style="margin-top:.8rem"')}
       ${row("Groups", S.hidden.length ? `${S.cats.length - S.hidden.length} of ${S.cats.length} shown` : "All shown", `<button class="btn small-btn" data-set="groups">Show / hide</button><button class="btn small-btn" data-set="arrange">⇅ Reorder</button>`, 'style="margin-top:.8rem"')}</div>
     <div class="section-label" id="s-adult">Adult content</div><div class="card">
       ${row("Adult groups", S.adultPin ? "Shown with 🔒. Opening one asks for your PIN." : "Hidden. Set a PIN to show them, locked.", `<button class="btn small-btn" data-set="pin">${S.adultPin ? "Remove PIN" : "Set a PIN"}</button>`)}</div>
@@ -1707,6 +1768,7 @@ function renderSettings(section, focusSel) {
       }
       return again("sports", "[data-set=autorem]");
     }
+    if (k === "preview") { flip("guidePreview", false); return again("guide", "[data-set=preview]"); }
     if (k === "full") {
       if (flip("fullscreen", false)) goFullscreen();
       else setTimeout(() => document.fullscreenElement && goFullscreen(true), 300);
@@ -1799,12 +1861,12 @@ const KEEPS = [
   ["pin", "Adult PIN", ["adultPin"]],
   ["reminders", "Reminders", ["reminders"]],
 ];
-const RESET_ALWAYS = ["buffer", "saver", "format", "multiLayout", "pipCorner", "pipSize", "pinPos", "pinned", "hiddenGames", "fullscreen", "sportsSnooze"];
+const RESET_ALWAYS = ["buffer", "saver", "format", "multiLayout", "pipCorner", "pipSize", "pinPos", "pinned", "hiddenGames", "fullscreen", "sportsSnooze", "guidePreview"];
 function restartSetup() {
   const keep = Object.fromEntries(KEEPS.map(([k]) => [k, false])); // nothing kept unless you tick it
   const body = () => `<h3>Restart initial setup</h3><div class="dim small" style="margin-bottom:.7rem">Runs the first-time questions again. Tick what to keep: it stays saved and its question is skipped. Your login and start screen always stay.</div>
     <div class="list">${KEEPS.filter(([k]) => k !== "pin" || S.adultPin).map(([k, label]) => `<div class="row" data-s="${k}"><div class="badge">${keep[k] ? "✓" : ""}</div><div class="grow"><div class="title">${esc(label)}</div><div class="meta">${keep[k] ? "Keep" : "Start over"}</div></div></div>`).join("")}</div>
-    <div class="small dim" style="margin:.6rem .2rem 0">Also back to normal: buffer, data saver, picture format, Multiview layout, pinned score, hidden games, sports snooze.</div>
+    <div class="small dim" style="margin:.6rem .2rem 0">Also back to normal: buffer, data saver, picture format, Multiview layout, pinned score, hidden games, sports snooze, guide preview.</div>
     <div class="game-btns sticky-btns" style="margin-top:1rem"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="go">Restart setup</button></div>`;
   const d = sheet(body(), (k, close) => {
     if (k === "cancel") return close();

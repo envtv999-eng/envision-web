@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.9 · 2026-11-30
+- Live preview in the guide (Settings → Guide, off by default): sideways, the channel you last watched keeps playing in the top right corner, from the top of the screen to the bottom of the first row. It grows with the text size, stays bright when the groups menu is open, and a tap opens it full screen
+- 📺 button left of Search (when the live preview is off): closes the guide or groups and goes back to your live channel full screen
+
 ## 5.8 · 2026-11-30
 - Minor bug fix
 
