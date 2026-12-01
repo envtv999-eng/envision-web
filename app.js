@@ -59,6 +59,13 @@ function b64(s) {
 const pct = (p) => (p ? Math.min(100, (now() - p.start) / (p.end - p.start) * 100) : 0);
 const reEsc = (t) => t.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const plural = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+// The first of each: drops repeats (same key) from lists the score service sends. No key: always kept.
+const uniqBy = (list, key) => { const seen = new Set(); return (list || []).filter((x) => { const k = key(x); return k == null || (!seen.has(k) && seen.add(k)); }); };
+// Runs fn(el) once for each element as it nears the screen (rows and cards load their extras lazily).
+function whenSeen(els, fn, opts) {
+  const io = new IntersectionObserver((entries) => entries.forEach((en) => { if (en.isIntersecting) { io.unobserve(en.target); fn(en.target); } }), opts);
+  els.forEach((el) => io.observe(el));
+}
 const NOW_TAG = '<span class="now-tag">NOW</span>';
 const SLOT = 30 * 60e3, SLOTS = 24; // the guide: half-hour columns, 12 hours
 // "" today, "Tomorrow", or "Sat, Dec 5".
@@ -710,15 +717,10 @@ function channelRow(c, i) {
     <button class="star ${isFav(c.id) ? "on" : ""}" data-star="${i}" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button></div>`;
 }
 function observeRows(box) {
-  const io = new IntersectionObserver((entries) => {
-    for (const en of entries) {
-      if (!en.isIntersecting) continue;
-      io.unobserve(en.target);
-      const i = +en.target.dataset.i, c = box._list[i];
-      loadEpg(c.id).then(() => { if (en.target.isConnected) en.target.outerHTML = channelRow(c, i); });
-    }
+  whenSeen(box.querySelectorAll(".row"), (r) => {
+    const i = +r.dataset.i, c = box._list[i];
+    loadEpg(c.id).then(() => { if (r.isConnected) r.outerHTML = channelRow(c, i); });
   }, { rootMargin: "300px" });
-  box.querySelectorAll(".row").forEach((r) => io.observe(r));
 }
 let searchGames = [], sportsView = []; // the games behind the cards on screen (search, Sports page and strip)
 function onListClick(e) {
@@ -876,15 +878,8 @@ const guide = {
     const rows = document.getElementById("rows");
     if (!list.length) { rows.innerHTML = `<div class="empty">${cat === FAV ? "No favourites yet." : "No channels."}</div>`; return; }
     rows.innerHTML = list.map((c, i) => `<div class="g-row" data-r="${i}"><div class="g-chan" data-play="${i}">${logoBox(c.logo, c.name)}<div class="nm">${esc(c.name)}</div></div><div class="g-progs" style="width:calc(var(--slot) * ${SLOTS})"></div></div>`).join("");
-    const io = new IntersectionObserver((entries) => {
-      for (const en of entries) {
-        if (!en.isIntersecting) continue;
-        io.unobserve(en.target);
-        const i = +en.target.dataset.r;
-        loadEpg(list[i].id).then(() => guide.drawRow(en.target, list[i]));
-      }
-    }, { root: document.getElementById("gs"), rootMargin: "400px" });
-    rows.querySelectorAll(".g-row").forEach((r) => io.observe(r));
+    whenSeen(rows.querySelectorAll(".g-row"), (r) => { const c = list[+r.dataset.r]; loadEpg(c.id).then(() => guide.drawRow(r, c)); },
+      { root: document.getElementById("gs"), rootMargin: "400px" });
     // A show that started before the left edge keeps its title in view.
     const gs = document.getElementById("gs");
     let raf = 0;
@@ -1175,12 +1170,25 @@ function swipeHint(el) {
     <div><span>←</span> Swipe left: last channel you watched</div>
     <div class="small dim tap">Tap anywhere to close</div>`;
   el.appendChild(h);
-  const close = (e) => {
-    document.removeEventListener("click", close, true); document.removeEventListener("keydown", close, true);
-    if (!h.isConnected) return; // the player closed first: this tap or key is a normal one
-    e.stopPropagation(); e.preventDefault(); h.remove();
-  };
-  setTimeout(() => { document.addEventListener("click", close, true); document.addEventListener("keydown", close, true); }, 300);
+  anyTapCloses(h, () => h.remove());
+}
+// Boxes that any tap or key closes (the swipe tips, the Stats peek), wherever the tap lands.
+// A tap, not a scroll: moving a finger to scroll leaves it open. The closing tap does nothing else.
+function anyTapCloses(el, close) {
+  let p0 = null;
+  const on = (add) => [["pointerdown", down], ["pointerup", up], ["keydown", done]].forEach(([t, f]) => (add ? addEventListener : removeEventListener)(t, f, true));
+  const eat = (e) => { e.preventDefault(); e.stopPropagation(); };
+  function done(e) {
+    on(false);
+    if (!el.isConnected) return; // it closed another way first: this tap or key is a normal one
+    eat(e);
+    addEventListener("click", eat, true); // the click that follows the tap
+    setTimeout(() => removeEventListener("click", eat, true), 400);
+    close();
+  }
+  function down(e) { p0 = { x: e.clientX, y: e.clientY }; }
+  function up(e) { if (p0 && Math.hypot(e.clientX - p0.x, e.clientY - p0.y) < 20) done(e); p0 = null; }
+  setTimeout(() => on(true), 250); // not the tap that opened it
 }
 // ---- Mini player: the channel keeps playing in a small window over other apps (Picture-in-Picture).
 // On Android, Chrome and the installed app step back to the home screen, as if Home was pressed.
@@ -1947,6 +1955,8 @@ function playoffSeries(x) {
 }
 // "OKC leads 3-2" (ESPN says "OKC leads series 3-2").
 const seriesScore = (ser) => (ser?.summary || "").replace(/ series/i, "");
+// The series score, unless the round's own text already says it (no "Game 3 · OKC leads 2-1 · OKC leads 2-1").
+const seriesExtra = (round, ser) => { const t = seriesScore(ser); return t && !(round || "").toLowerCase().replace(/ series/g, "").includes(t.toLowerCase()) ? t : ""; };
 // Today's games in your sports. Screens that refresh (Sports, the guide, the pinned score) share one
 // request at a time, and at most one every 15 seconds.
 const scores = { at: 0, games: [], p: null };
@@ -2168,16 +2178,12 @@ async function oddsApi(g) {
 }
 // Fill odds lines on cards as they scroll into view.
 function fillOdds(box) {
-  const io = new IntersectionObserver((entries) => {
-    for (const en of entries) {
-      if (!en.isIntersecting) continue;
-      io.unobserve(en.target); // the card (the empty odds line itself is hidden, so it can't be watched)
-      const line = en.target.querySelector("[data-odds]"), g = sportsView[+line.dataset.odds];
-      if (!g || (g.odds?.line && g.state !== "in")) continue;
-      cardOdds(g).then((o) => { if (o && line.isConnected) { g.odds = o; line.innerHTML = oddsLine(g); } });
-    }
+  // Watches the card: the empty odds line itself is hidden, so it can't be watched.
+  whenSeen([...box.querySelectorAll("[data-odds]")].map((el) => el.closest(".game")), (card) => {
+    const line = card.querySelector("[data-odds]"), g = sportsView[+line.dataset.odds];
+    if (!g || (g.odds?.line && g.state !== "in")) return;
+    cardOdds(g).then((o) => { if (o && line.isConnected) { g.odds = o; line.innerHTML = oddsLine(g); } });
   }, { rootMargin: "200px" });
-  box.querySelectorAll("[data-odds]").forEach((el) => io.observe(el.closest(".game")));
 }
 const bookName = (b) => (/draft\s*kings/i.test(b) ? "DraftKings" : b || "Odds");
 function oddsHtml(p, live) {
@@ -2203,7 +2209,7 @@ async function gameDetails(g, peek) {
     if (k.startsWith("follow:")) { toggleTeam(g.lg, k.endsWith("0") ? g.away : g.home); return draw(); }
   });
   d.querySelector(".sheet").classList.add("wide");
-  if (peek) { d.classList.add("peek"); d.addEventListener("click", () => d.remove()); }
+  if (peek) { d.classList.add("peek"); anyTapCloses(d, () => d.remove()); }
   let sum = null, timer = 0;
   const draw = () => {
     const box = d.querySelector("#gd");
@@ -2220,18 +2226,19 @@ async function gameDetails(g, peek) {
     // Team stats side by side
     const bt = sum.boxscore?.teams || [];
     const away = bt.find((t) => t.homeAway === "away") || bt[0], home = bt.find((t) => t.homeAway === "home") || bt[1];
-    const stats = away && home ? (away.statistics || []).slice(0, 12).map((s) => {
+    const stats = away && home ? uniqBy(away.statistics, (s) => (s.label || s.name)?.toLowerCase()).slice(0, 12).map((s) => {
       const h = (home.statistics || []).find((x) => x.name === s.name);
       return `<tr><td>${esc(s.displayValue)}</td><td class="mid">${esc(s.label || s.name)}</td><td>${esc(h?.displayValue ?? "")}</td></tr>`;
     }).join("") : "";
     // Leaders
-    const leaders = (sum.leaders || []).map((t) => {
-      const cats = (t.leaders || []).slice(0, 3).map((c) => { const l = c.leaders?.[0]; return l ? `<div class="small"><span class="dim">${esc(c.displayName || c.name)}:</span> ${esc(l.athlete?.shortName || l.athlete?.displayName || "")} ${esc(l.displayValue || "")}</div>` : ""; }).join("");
+    const leaders = uniqBy(sum.leaders, (t) => t.team?.id || t.team?.abbreviation).map((t) => {
+      const cats = uniqBy(t.leaders, (c) => c.displayName || c.name).slice(0, 3).map((c) => { const l = c.leaders?.[0]; return l ? `<div class="small"><span class="dim">${esc(c.displayName || c.name)}:</span> ${esc(l.athlete?.shortName || l.athlete?.displayName || "")} ${esc(l.displayValue || "")}</div>` : ""; }).join("");
       return cats ? `<div class="lead"><b>${esc(t.team?.abbreviation || t.team?.displayName || "")}</b>${cats}</div>` : "";
     }).join("");
     // Standings for both teams' divisions
-    const standings = (sum.standings?.groups || []).map((grp) => {
-      const entries = grp.standings?.entries || [];
+    // Both teams in one division: ESPN can send it twice.
+    const standings = uniqBy(sum.standings?.groups, (grp) => grp.header).map((grp) => {
+      const entries = uniqBy(grp.standings?.entries, (e) => e.id || e.team);
       if (!entries.length) return "";
       const want = ["W", "L", "T", "OTL", "PTS", "PCT", "GB", "STRK"];
       const cols = want.filter((a) => entries[0].stats?.some((x) => x.abbreviation === a));
@@ -2243,7 +2250,7 @@ async function gameDetails(g, peek) {
     const round = sum.header?.gameNote || g.round;
     const pips = (t) => { const w = ser?.wins[String(t.id)] || 0, need = Math.ceil((ser?.best || 0) / 2); return need ? `<span class="pips">${"●".repeat(Math.min(w, need))}<i>${"○".repeat(Math.max(need - w, 0))}</i></span>` : ""; };
     const series = ser || round ? `<div class="section-label">🏆 Playoffs</div><div class="series-box">${round ? `<b>${esc(round)}</b>` : ""}
-      ${ser ? `<div class="dim small">${esc([seriesScore(ser), ser.best > 1 ? `Best of ${ser.best}` : "", ser.done ? "Series over" : ""].filter(Boolean).join(" · "))}</div>${g.event ? "" : [g.away, g.home].map((t) => `<div class="kv"><div class="grow">${t.logo ? `<img src="${esc(t.logo)}" alt="" class="mini-logo">` : ""}${esc(t.name)}</div>${pips(t)}<b>${ser.wins[String(t.id)] || 0}</b></div>`).join("")}` : ""}</div>` : "";
+      ${ser ? `<div class="dim small">${esc([seriesExtra(round, ser), ser.best > 1 ? `Best of ${ser.best}` : "", ser.done ? "Series over" : ""].filter(Boolean).join(" · "))}</div>${g.event ? "" : [g.away, g.home].map((t) => `<div class="kv"><div class="grow">${t.logo ? `<img src="${esc(t.logo)}" alt="" class="mini-logo">` : ""}${esc(t.name)}</div>${pips(t)}<b>${ser.wins[String(t.id)] || 0}</b></div>`).join("")}` : ""}</div>` : "";
     box.innerHTML = `<h3>${esc(gameTitle(g))}</h3>
       <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${st.state === "pre" || !st.state ? whenText(g) : esc(st.shortDetail || st.detail || "")}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
       ${g.event ? "" : `<div class="choices follow">${[g.away, g.home].map((t, i) => { const on = following(g.lg, t.id); return `<button class="chip ${on ? "on" : ""}" data-s="follow:${i}">${on ? "★ Following" : "☆ Follow"} ${esc(t.name)}</button>`; }).join("")}</div>`}
@@ -2276,7 +2283,7 @@ function gameCard(g, i) {
     const team = (t, o) => `<div class="tm ${g.state === "post" && +t.score < +o.score ? "lose" : ""}">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : ""}<div class="n">${esc(t.name)}<div class="rec">${esc(t.rec)}</div></div><div class="sc">${g.state === "pre" ? "" : esc(t.score)}</div></div>`;
     return team(g.away, g.home) + team(g.home, g.away);
   })();
-  const po = g.round || g.series ? `<div class="po">🏆 ${esc(g.round || "Playoffs")}${seriesScore(g.series) ? `<span> · ${esc(seriesScore(g.series))}</span>` : ""}</div>` : "";
+  const po = g.round || g.series ? `<div class="po">🏆 ${esc(g.round || "Playoffs")}${seriesExtra(g.round, g.series) ? `<span> · ${esc(seriesExtra(g.round, g.series))}</span>` : ""}</div>` : "";
   return `<div class="game ${live ? "live" : ""} ${isMine(g) ? "mine" : ""}" tabindex="0" data-game="${i}">${head}${po}${body}
     ${g.tv ? `<div class="ft">📺 ${esc(g.tv)}</div>` : ""}
     ${g.event || g.state === "post" ? "" : `<div class="ft odds" data-odds="${i}">${oddsLine(g)}</div>`}

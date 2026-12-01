@@ -2,6 +2,9 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.7 · 2026-11-30
+- Stats from the pinned score: a tap anywhere now always closes it, and that tap doesn't press anything underneath
+
 ## 5.6 · 2026-11-30
 - Turning off auto reminders for My teams now removes only the reminders Envision set, never ones you set yourself
 - Restart setup keeping your teams but not reminders: your teams' games get their auto reminders again
