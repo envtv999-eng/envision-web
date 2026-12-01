@@ -1,4 +1,5 @@
 [
+  {"v": "6.0", "date": "2026-11-30", "items": ["Player: the Cast button now has a proper cast icon, so it isn't confused with the 📺 back-to-live button"]},
   {"v": "5.9", "date": "2026-11-30", "items": ["Live preview in the guide (Settings → Guide, off by default): sideways, the channel you last watched keeps playing in the top right corner, from the top of the screen to the bottom of the first row. It grows with the text size, stays bright when the groups menu is open, and a tap opens it full screen", "📺 button left of Search (when the live preview is off): closes the guide or groups and goes back to your live channel full screen"]},
   {"v": "5.8", "date": "2026-11-30", "items": ["Minor bug fix"]},
   {"v": "5.7", "date": "2026-11-30", "items": ["Stats from the pinned score: a tap anywhere now always closes it, and that tap doesn't press anything underneath"]},

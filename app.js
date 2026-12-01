@@ -316,7 +316,8 @@ function onRotate() {
   if (!S.stack.length) render();
 }
 // Browsers report the new size at different moments after a turn, so check again shortly after.
-const rotateSoon = () => { onRotate(); setTimeout(onRotate, 250); setTimeout(onRotate, 700); };
+// (The guide's live preview is re-measured too: a window resized without turning, or full screen on or off.)
+const rotateSoon = () => { const go = () => { onRotate(); guidePreview.update(); }; go(); setTimeout(go, 250); setTimeout(go, 700); };
 window.addEventListener("resize", rotateSoon);
 window.addEventListener("orientationchange", rotateSoon);
 screen.orientation?.addEventListener?.("change", rotateSoon);
@@ -989,6 +990,7 @@ const BUFFERS = {
 function freeHls(video) {
   video._hls?.destroy();
   video._hls = null;
+  video.onerror = null; // emptying it fires "error" on some browsers: that's not a channel failing
   video.removeAttribute("src");
 }
 function detach(video) {
@@ -1274,6 +1276,7 @@ player.tune = function (c) {
   player.drawControls();
 };
 player.failed = function (video, c) {
+  if (!video.isConnected) return; // the player (or preview) already closed
   if (video._fail) return video._fail();
   if (video.classList.contains("second")) {
     video.parentElement.querySelector(".tag").textContent = "2 · not playing";
@@ -1296,7 +1299,7 @@ player.drawControls = function () {
   const multi = player.layout !== "single";
   pc.innerHTML = `<div class="p-top"><button class="nav-btn" data-k="back" aria-label="Back">‹</button>${logoBox(c.logo, c.name)}
       <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
-      ${castTV.ready || castTV.airplay || castTV.session ? `<button class="icon-btn ${castTV.session ? "on" : ""}" data-k="cast" aria-label="${castTV.session ? "Casting: tap to stop" : "Cast to TV"}" title="${castTV.session ? "Casting" : "Cast to TV"}">📺</button>` : ""}
+      ${castTV.ready || castTV.airplay || castTV.session ? `<button class="icon-btn ${castTV.session ? "on" : ""}" data-k="cast" aria-label="${castTV.session ? "Casting: tap to stop" : "Cast to TV"}" title="${castTV.session ? "Casting" : "Cast to TV"}">${CAST_ICON}</button>` : ""}
       <button class="icon-btn" data-k="format" aria-label="Picture format: ${esc(FORMATS[player.format()].name)}" title="Picture format: ${esc(FORMATS[player.format()].name)}">▣</button>
       ${MINI_OK ? `<button class="icon-btn" data-k="mini" aria-label="Mini player" title="Mini player: keep watching over other apps">⇲</button>` : ""}
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
@@ -1368,6 +1371,8 @@ player.key = function (k) {
 // ------------------------------------------------------------------ casting: Chromecast (Chrome) and AirPlay (Safari)
 // (named castTV: the Cast SDK itself takes the global name "cast")
 const CF = () => window.cast.framework;
+// The cast icon (a screen with signal waves from its corner), so it isn't mixed up with 📺 Back to live.
+const CAST_ICON = `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5V6.5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v11a2 2 0 0 1-2 2h-6"/><path d="M3 12.2a7.3 7.3 0 0 1 7.3 7.3"/><path d="M3 15.9a3.6 3.6 0 0 1 3.6 3.6"/><circle cx="3.6" cy="19.2" r="1.2" fill="currentColor" stroke="none"/></svg>`;
 const castTV = {
   ready: false,   // a Cast device can be picked (Chrome with the Cast SDK)
   session: null,
@@ -1402,7 +1407,7 @@ const castTV = {
       if (v._hls) { freeHls(v); v.src = streamUrl(S.playing.id); v.play().catch(() => {}); }
       return v.webkitShowPlaybackTargetPicker?.();
     }
-    if (castTV.session) return dialog(`<h3>📺 Casting to ${esc(castTV.device)}</h3><div class="dim">${esc(S.playing?.name || "")}</div>`,
+    if (castTV.session) return dialog(`<h3>${CAST_ICON} Casting to ${esc(castTV.device)}</h3><div class="dim">${esc(S.playing?.name || "")}</div>`,
       [["Keep casting", null], ["Stop casting", () => CF().CastContext.getInstance().endCurrentSession(true), true]]);
     if (!castTV.ready) return toast("No Cast devices found. Use Chrome on the same Wi-Fi as your Chromecast or Google TV.");
     CF().CastContext.getInstance().requestSession().catch(() => {});
@@ -1426,7 +1431,7 @@ const castTV = {
     const v = player.el.querySelector("video.main");
     player.el.classList.toggle("casting", !on);
     const m = document.getElementById("castmsg");
-    if (m) m.textContent = on ? "" : `📺 Playing on ${castTV.device}`;
+    if (m) m.innerHTML = on ? "" : `${CAST_ICON} Playing on ${esc(castTV.device)}`;
     if (on) { if (S.playing) player.tune(S.playing); } else detach(v);
     player.drawControls();
   },
