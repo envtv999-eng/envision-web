@@ -114,6 +114,8 @@ if (typeof S.size === "string") { S.size = { normal: 100, large: 120, xl: 125 }[
 if (S.start === "auto") { S.start = null; ls.del("start"); }
 // Change a setting and save it.
 function setPref(key, v, store = key) { S[key] = v; ls.set(store, v); }
+// Switch an on/off setting kept only on the device; returns the new value.
+const flip = (key, dflt) => { const v = !ls.get(key, dflt); ls.set(key, v); return v; };
 const topScreen = () => S.stack[S.stack.length - 1];
 const topModal = () => [...document.querySelectorAll(".dim-back")].pop();
 const FAV = "fav", REC = "rec", SPORTS = "sports";
@@ -399,7 +401,8 @@ function goFullscreen(toggle) {
 // screen after a Back gesture or switching apps, and a page may only ask for it on a tap or key,
 // so every tap or key while it's off asks again.
 const wantFull = () => !!document.documentElement.requestFullscreen && !isIOS && ls.get("fullscreen", false);
-const keepFull = () => { if (wantFull() && !document.fullscreenElement) goFullscreen(); };
+// (Not while the mini player floats: asking for full screen then could close it.)
+const keepFull = () => { if (wantFull() && !document.fullscreenElement && !player.mini) goFullscreen(); };
 addEventListener("pointerup", keepFull, true);
 addEventListener("keyup", keepFull, true);
 let rotateShown = false;
@@ -761,13 +764,15 @@ const reminders = {
   // Games of teams you follow: the reminder comes 2 minutes before the start.
   early: (r) => (r.game && isMine(r.game) ? 2 * 60e3 : 0),
   check() {
+    if (reminders.showing?.isConnected) return; // one at a time: the next one waits for this one to close
     // Game reminders belong to Sports mode: with it off they don't go off.
     const due = reminders.list.filter((r) => r.start - reminders.early(r) <= now() + 5e3 && r.start > now() - 10 * 60e3 && (S.sportsOn || !r.game));
     if (!due.length) return;
-    reminders.list = reminders.list.filter((r) => !due.includes(r));
-    reminders.save();
     // Sports snoozed: game reminders that come up in that time are skipped.
-    const r = due.filter((x) => !(x.game && reminders.sportsSnoozed())).pop();
+    const skip = reminders.sportsSnoozed() ? due.filter((x) => x.game) : [];
+    const r = due.find((x) => !skip.includes(x));
+    reminders.list = reminders.list.filter((x) => x !== r && !skip.includes(x));
+    reminders.save();
     if (!r) return;
     if (r.game) return reminders.countdown(r, r.start > now() + 30e3 ? `Starts at ${fmtTime(r.start)}. Switching to the best channel` : "Starting now. Switching to the best channel", () => watchGame(r.game));
     const c = [...(S.all || []), ...[...S.byCat.values()].flat()].find((x) => x.id === r.chan.id) || r.chan;
@@ -782,10 +787,11 @@ const reminders = {
     let n = 10;
     const snooze = () => {
       clearInterval(t);
-      ls.set("sportsSnooze", now() + 3 * 3600e3);
-      toast(`💤 Sports reminders snoozed until ${fmtTime(now() + 3 * 3600e3)}`);
+      const until = now() + 3 * 3600e3;
+      ls.set("sportsSnooze", until);
+      toast(`💤 Sports reminders snoozed until ${fmtTime(until)}`);
     };
-    const d = dialog(`<h3>🔔 ${esc(r.title)}</h3><div class="dim">${what} in <b id="remN">${n}</b>…</div>${r.game ? `<div class="small dim" style="margin-top:.4rem">Snooze sports: no game reminders for 3 hours.</div>` : ""}`,
+    const d = reminders.showing = dialog(`<h3>🔔 ${esc(r.title)}</h3><div class="dim">${what} in <b id="remN">${n}</b>…</div>${r.game ? `<div class="small dim" style="margin-top:.4rem">Snooze sports: no game reminders for 3 hours.</div>` : ""}`,
       [["▶ Watch", () => { clearInterval(t); go(); }, true], ["Dismiss", () => clearInterval(t)], ...(r.game ? [["💤 Snooze sports", snooze]] : [])]);
     const t = setInterval(() => {
       if (!d.isConnected) return clearInterval(t);
@@ -1091,18 +1097,18 @@ player.build = function () {
     player.controls = !player.controls;
     player.drawControls();
   });
-  let y0 = null, x0 = null, pinch = null, pan = null;
+  let t0 = null, pinch = null, pan = null; // t0: where a one-finger swipe started
   const EDGE = 80; // px kept free at every edge for the phone's own gestures
   const pinchOn = () => player.format() === "pinch" && player.layout === "single";
   el.addEventListener("touchstart", (e) => {
-    if (e.target.closest("#pc button, .pinned")) { y0 = null; return; }
+    if (e.target.closest("#pc button, .pinned")) { t0 = null; return; }
     if (pinchOn() && e.touches.length === 2) {
       const [a, b] = e.touches;
       pinch = { d: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), z: player.zoom.z };
-      y0 = null; pan = null; return;
+      t0 = null; pan = null; return;
     }
-    y0 = e.touches[0].clientY; x0 = e.touches[0].clientX;
-    pan = pinchOn() && player.zoom.z > 1.01 ? { x: e.touches[0].clientX, y: e.touches[0].clientY, ox: player.zoom.x, oy: player.zoom.y } : null;
+    t0 = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    pan = pinchOn() && player.zoom.z > 1.01 ? { ...t0, ox: player.zoom.x, oy: player.zoom.y } : null;
   }, { passive: true });
   el.addEventListener("touchmove", (e) => {
     if (pinch && e.touches.length === 2) {
@@ -1112,20 +1118,20 @@ player.build = function () {
       player.zoom.x = pan.ox + (e.touches[0].clientX - pan.x);
       player.zoom.y = pan.oy + (e.touches[0].clientY - pan.y);
       player.applyFormat();
-      y0 = null; player.panned = true;
+      t0 = null; player.panned = true;
     }
   }, { passive: true });
   el.addEventListener("touchend", (e) => {
     if (pinch) { if (e.touches.length < 2) { pinch = null; player.panned = true; } return; }
     pan = null;
-    if (y0 == null) return;
+    if (!t0) return;
     // Swipes: up = next channel down the group, down = the one above, right = guide, left = last channel.
-    const dy = e.changedTouches[0].clientY - y0, dx = e.changedTouches[0].clientX - x0, y0s = y0;
-    y0 = null;
+    const { x, y } = t0, dx = e.changedTouches[0].clientX - x, dy = e.changedTouches[0].clientY - y;
+    t0 = null;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 70) return;
     const sideways = Math.abs(dx) > Math.abs(dy);
     // Swipes that start at a screen edge belong to the phone: Back (sides), the status bar (top), Home (bottom).
-    if (sideways ? (x0 < EDGE || x0 > innerWidth - EDGE) : (y0s < EDGE || y0s > innerHeight - EDGE)) return;
+    if (sideways ? (x < EDGE || x > innerWidth - EDGE) : (y < EDGE || y > innerHeight - EDGE)) return;
     player.swiped = true; // not a tap: leave the controls as they are
     if (!sideways) player.key(dy < 0 ? "down" : "up");
     else player.key(dx > 0 ? "guide" : "last");
@@ -1165,11 +1171,12 @@ function swipeHint(el) {
 // ---- Mini player: the channel keeps playing in a small window over other apps (Picture-in-Picture).
 // On Android, Chrome and the installed app step back to the home screen, as if Home was pressed.
 const audioVideo = () => player.el?.querySelector("video.audio") || player.el?.querySelector("video.main");
-const miniOK = () => document.pictureInPictureEnabled || !!document.createElement("video").webkitSupportsPresentationMode;
+const exitMini = () => document.pictureInPictureElement && document.exitPictureInPicture().catch(() => {});
+const MINI_OK = !!document.pictureInPictureEnabled || !!document.createElement("video").webkitSupportsPresentationMode;
 async function miniPlayer() {
   const v = audioVideo();
   if (!v) return;
-  if (document.pictureInPictureElement) return document.exitPictureInPicture().catch(() => {});
+  if (document.pictureInPictureElement) return exitMini();
   if (v.readyState < 1) return toast("Wait for the channel to start, then try again");
   try {
     if (v.requestPictureInPicture) await v.requestPictureInPicture();
@@ -1192,12 +1199,12 @@ function setMini(on) {
   bar.id = "miniBar";
   bar.className = "mini-bar";
   bar.innerHTML = `<span class="mb-ic">⇲</span><div class="grow"><b>${esc(S.playing?.name || "")}</b><div class="small dim">Mini player · keeps playing over other apps</div></div>
-    <button class="btn small-btn" data-mb="open">Full screen</button><button class="icon-btn" data-mb="close" aria-label="Close the mini player">✕</button>`;
+    <button class="btn small-btn" data-mb="open">Open</button><button class="icon-btn" data-mb="close" aria-label="Close the mini player">✕</button>`;
   bar.onclick = (e) => {
     const k = e.target.closest("[data-mb]")?.dataset.mb;
     if (!k) return;
     if (k === "close") player.closing = true;
-    document.exitPictureInPicture?.().catch(() => {});
+    exitMini();
     if (k === "close") { setMini(false); back(); }
   };
   document.body.appendChild(bar);
@@ -1251,7 +1258,7 @@ player.drawControls = function () {
       <div class="grow"><div class="ch">${esc(c.name)}</div><div class="show">${nn.now ? `${esc(nn.now.title)} · ${fmtTime(nn.now.start)} – ${fmtTime(nn.now.end)}` : esc(bareName(c))}</div></div>
       ${castTV.ready || castTV.airplay || castTV.session ? `<button class="icon-btn ${castTV.session ? "on" : ""}" data-k="cast" aria-label="${castTV.session ? "Casting: tap to stop" : "Cast to TV"}" title="${castTV.session ? "Casting" : "Cast to TV"}">📺</button>` : ""}
       <button class="icon-btn" data-k="format" aria-label="Picture format: ${esc(FORMATS[player.format()].name)}" title="Picture format: ${esc(FORMATS[player.format()].name)}">▣</button>
-      ${miniOK() ? `<button class="icon-btn" data-k="mini" aria-label="Mini player" title="Mini player: keep watching over other apps">⇲</button>` : ""}
+      ${MINI_OK ? `<button class="icon-btn" data-k="mini" aria-label="Mini player" title="Mini player: keep watching over other apps">⇲</button>` : ""}
       <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
       <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
     <div class="p-chs"><button class="p-ch" data-k="up" aria-label="Channel up" title="Channel up">▲</button><button class="p-ch" data-k="down" aria-label="Channel down" title="Channel down">▼</button></div>
@@ -1520,7 +1527,7 @@ player.swap = function () {
 function stopPlayer() {
   if (!player.el) return;
   setMini(false);
-  if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
+  exitMini();
   player.el.querySelectorAll("video").forEach(detach);
   player.el.remove();
   player.el = null;
@@ -1654,8 +1661,7 @@ function renderSettings(section, focusSel) {
     const k = t("set");
     if (k === "unsnooze") { ls.del("sportsSnooze"); toast("Sports reminders are back on"); return again("sports", "[data-set=autorem]"); }
     if (k === "autorem") {
-      const on = !ls.get("autoRemOn", true);
-      ls.set("autoRemOn", on);
+      const on = flip("autoRemOn", true);
       if (on) { ls.del("autoRem"); autoRemind(scores.games); } // set them for games already listed
       else {
         // Off: remove the reminders Envision set by itself (yours stay).
@@ -1668,10 +1674,8 @@ function renderSettings(section, focusSel) {
       return again("sports", "[data-set=autorem]");
     }
     if (k === "full") {
-      const on = !ls.get("fullscreen", false);
-      ls.set("fullscreen", on);
-      if (on) goFullscreen();
-      else setTimeout(() => document.fullscreenElement && document.exitFullscreen().catch(() => {}), 300);
+      if (flip("fullscreen", false)) goFullscreen();
+      else setTimeout(() => document.fullscreenElement && goFullscreen(true), 300);
       return again("app", "[data-set=full]");
     }
     if (k === "sports") {
@@ -1761,7 +1765,7 @@ const KEEPS = [
   ["pin", "Adult PIN", ["adultPin"]],
   ["reminders", "Reminders", ["reminders"]],
 ];
-const RESET_ALWAYS = ["buffer", "saver", "format", "multiLayout", "pipCorner", "pipSize", "pinPos", "pinned", "hiddenGames", "fullscreen"];
+const RESET_ALWAYS = ["buffer", "saver", "format", "multiLayout", "pipCorner", "pipSize", "pinPos", "pinned", "hiddenGames", "fullscreen", "sportsSnooze"];
 function restartSetup() {
   const keep = Object.fromEntries(KEEPS.map(([k]) => [k, true]));
   const body = () => `<h3>Restart initial setup</h3><div class="dim small" style="margin-bottom:.7rem">Runs the first-time questions again. Tick what to keep: kept choices show up already filled in. Your login and start screen always stay.</div>

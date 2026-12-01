@@ -1,4 +1,5 @@
 [
+  {"v": "5.3", "date": "2026-11-30", "items": ["Reminders come one at a time: if two go off together, the second waits until you close the first", "Restart initial setup also clears a sports snooze", "Full screen no longer interrupts the mini player", "Tidier code for reminders, the mini player, swipes and settings"]},
   {"v": "5.2", "date": "2026-11-30", "items": ["Reminders: ▶ Watch, Dismiss (stays on what you're watching) or 💤 Snooze sports (no game reminders for 3 hours)", "Settings → Sports shows an active snooze, with Resume"]},
   {"v": "5.1", "date": "2026-11-30", "items": ["Reminders: 💤 Snooze reminds you again in 5 minutes", "Settings → Sports: turn off auto reminders for My teams (your own reminders stay)"]},
   {"v": "5.0", "date": "2026-11-30", "items": ["Games of teams you follow: the reminder comes 2 minutes before the start, then switches to the best channel"]},

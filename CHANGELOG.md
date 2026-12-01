@@ -2,6 +2,12 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.3 · 2026-11-30
+- Reminders come one at a time: if two go off together, the second waits until you close the first
+- Restart initial setup also clears a sports snooze
+- Full screen no longer interrupts the mini player
+- Tidier code for reminders, the mini player, swipes and settings
+
 ## 5.2 · 2026-11-30
 - Reminders: ▶ Watch, Dismiss (stays on what you're watching) or 💤 Snooze sports (no game reminders for 3 hours)
 - Settings → Sports shows an active snooze, with Resume
