@@ -2,6 +2,9 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.5 · 2026-11-30
+- Restart initial setup: nothing is kept unless you tick it, and kept choices skip their setup question (text size, groups, sports, teams)
+
 ## 5.4 · 2026-11-30
 - Pinned score: Unpin from the score now updates every Pin button (cards, Stats, player), so you can pin again
 - Pinned score: Hide is replaced by 📊 Stats, a quick look that closes with any tap

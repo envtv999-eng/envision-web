@@ -440,31 +440,42 @@ function askTextSize() {
     focusSoon(d, "[data-s='done']");
   });
 }
-// keep: what "Restart setup" kept (those steps show your earlier choices).
+// keep: what "Restart setup" kept (kept choices that exist skip their step).
 async function firstLaunch(keep = {}) {
-  // 1. Text size (100% unless you kept yours)
-  await askTextSize();
+  // Restart setup: a step is skipped when you kept its choice and there is one saved.
+  const kept = {
+    size: keep.size && ls.get("size", null) !== null,
+    groups: keep.groups && (S.hidden.length > 0 || S.groupOrder.length > 0),
+    sports: keep.sports && ls.get("sportsOn", null) !== null && (!S.sportsOn || S.leagues?.length > 0),
+    teams: keep.teams && S.myTeams.length > 0,
+  };
+  // 1. Text size
+  if (!kept.size) await askTextSize();
   // 2. Full screen
   if (document.documentElement.requestFullscreen && !isIOS) {
     const fs = await ask(`<h3>Full screen?</h3><div class="dim">Open Envision in full screen every time this site opens.</div>`, [["No", false], ["Yes, full screen", true]]);
     ls.set("fullscreen", fs === 1);
     if (fs === 1) goFullscreen();
   }
-  // 2. Install as an app / add to the home screen
+  // 3. Install as an app / add to the home screen
   if (!isStandalone()) await askInstall();
-  // 3. Which groups to show
-  if (S.cats.length > 1) await new Promise((r) => pickGroups(r, true));
-  // 4. Sports mode
+  // 4. Which groups to show
+  if (S.cats.length > 1 && !kept.groups) await new Promise((r) => pickGroups(r, true));
+  // 5. Sports mode, your sports, then your teams
+  const teamsThenSports = () => (kept.teams ? push({ type: "sports", tab: "all" }) : pickTeams(() => push({ type: "sports", tab: "all" }), true));
+  if (kept.sports) {
+    ls.set("setup2", true);
+    render();
+    if (S.sportsOn) return teamsThenSports();
+    return rotateHint();
+  }
   const sm = await ask(`<h3>Sports mode?</h3><div class="dim">Opens on live games, keeps scores up to date and the score of the game you're watching on screen. You pick the sports next.</div>`, [["No thanks", false], ["Yes, Sports mode", true]]);
   ls.set("setup2", true);
   if (sm === 1) {
     setPref("sportsOn", true);
     if (!(keep.sports && S.leagues?.length)) setPref("leagues", []); // start with none: pick the ones you want
     scores.at = 0;
-    return askSports((skipped) => {
-      if (skipped) return rotateHint();
-      pickTeams(() => push({ type: "sports", tab: "all" }), true);
-    });
+    return askSports((skipped) => (skipped ? rotateHint() : teamsThenSports()));
   }
   setPref("sportsOn", false);
   render();
@@ -1767,8 +1778,8 @@ const KEEPS = [
 ];
 const RESET_ALWAYS = ["buffer", "saver", "format", "multiLayout", "pipCorner", "pipSize", "pinPos", "pinned", "hiddenGames", "fullscreen", "sportsSnooze"];
 function restartSetup() {
-  const keep = Object.fromEntries(KEEPS.map(([k]) => [k, true]));
-  const body = () => `<h3>Restart initial setup</h3><div class="dim small" style="margin-bottom:.7rem">Runs the first-time questions again. Tick what to keep: kept choices show up already filled in. Your login and start screen always stay.</div>
+  const keep = Object.fromEntries(KEEPS.map(([k]) => [k, false])); // nothing kept unless you tick it
+  const body = () => `<h3>Restart initial setup</h3><div class="dim small" style="margin-bottom:.7rem">Runs the first-time questions again. Tick what to keep: it stays saved and its question is skipped. Your login and start screen always stay.</div>
     <div class="list">${KEEPS.filter(([k]) => k !== "pin" || S.adultPin).map(([k, label]) => `<div class="row" data-s="${k}"><div class="badge">${keep[k] ? "✓" : ""}</div><div class="grow"><div class="title">${esc(label)}</div><div class="meta">${keep[k] ? "Keep" : "Start over"}</div></div></div>`).join("")}</div>
     <div class="small dim" style="margin:.6rem .2rem 0">Also back to normal: buffer, data saver, picture format, Multiview layout, pinned score, hidden games.</div>
     <div class="game-btns sticky-btns" style="margin-top:1rem"><button class="btn" data-s="cancel">Cancel</button><button class="btn primary" data-s="go">Restart setup</button></div>`;
