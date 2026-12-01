@@ -1081,7 +1081,7 @@ player.build = function () {
     player.drawControls();
   });
   let y0 = null, x0 = null, pinch = null, pan = null;
-  const EDGE = 80; // px kept free at the left and right edges for the system Back gesture
+  const EDGE = 80; // px kept free at every edge for the phone's own gestures
   const pinchOn = () => player.format() === "pinch" && player.layout === "single";
   el.addEventListener("touchstart", (e) => {
     if (e.target.closest("#pc button, .pinned")) { y0 = null; return; }
@@ -1109,12 +1109,12 @@ player.build = function () {
     pan = null;
     if (y0 == null) return;
     // Swipes: up = next channel down the group, down = the one above, right = guide, left = last channel.
-    const dy = e.changedTouches[0].clientY - y0, dx = e.changedTouches[0].clientX - x0;
+    const dy = e.changedTouches[0].clientY - y0, dx = e.changedTouches[0].clientX - x0, y0s = y0;
     y0 = null;
     if (Math.max(Math.abs(dx), Math.abs(dy)) < 70) return;
     const sideways = Math.abs(dx) > Math.abs(dy);
-    // Sideways swipes that start at a screen edge belong to the phone's own Back gesture.
-    if (sideways && (x0 < EDGE || x0 > innerWidth - EDGE)) return;
+    // Swipes that start at a screen edge belong to the phone: Back (sides), the status bar (top), Home (bottom).
+    if (sideways ? (x0 < EDGE || x0 > innerWidth - EDGE) : (y0s < EDGE || y0s > innerHeight - EDGE)) return;
     player.swiped = true; // not a tap: leave the controls as they are
     if (!sideways) player.key(dy < 0 ? "down" : "up");
     else player.key(dx > 0 ? "guide" : "last");

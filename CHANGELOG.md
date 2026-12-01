@@ -2,6 +2,9 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.9 · 2026-11-30
+- Swipes that start at the top or bottom edge are left to your phone, so you can pull down the status bar or swipe up for Home without changing channel
+
 ## 4.8 · 2026-11-30
 - Mini player: no more black screen behind it. Envision goes back to your guide or list so you can keep browsing, and picking a channel switches the mini player
 - A bar at the bottom opens the mini player full screen again or closes it
