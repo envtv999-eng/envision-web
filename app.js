@@ -1231,7 +1231,7 @@ async function miniPlayer() {
 // A web app can't press Home for you: swipe home or switch apps and the mini player stays on top.
 function setMini(on) {
   player.mini = on;
-  player.el?.classList.toggle("pip", on);
+  player.el?.classList.toggle("mini-out", on);
   document.getElementById("miniBar")?.remove();
   if (!on || !player.el) return;
   player.controls = false;

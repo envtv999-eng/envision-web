@@ -2,6 +2,9 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 6.1 · 2026-12-01
+- Multiview: the Picture-in-picture layout no longer hides the player
+
 ## 6.0 · 2026-11-30
 - Player: the Cast button now has a proper cast icon, so it isn't confused with the 📺 back-to-live button
 
