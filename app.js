@@ -1060,7 +1060,14 @@ player.build = function () {
   player.el = el;
   const v = el.querySelector("video.main");
   // Back from the mini player: some phones pause when its window closes, so keep playing here.
-  v.addEventListener("leavepictureinpicture", () => setTimeout(() => { if (!document.hidden && player.el) v.play().catch(() => {}); }, 300));
+  // Mini player opened (by ⇲ or the browser's own button) or closed: show the full player again and keep
+  // playing, unless it was closed from another app (then it stays paused until you come back).
+  v.addEventListener("enterpictureinpicture", () => { if (!player.mini) setMini(true); });
+  v.addEventListener("leavepictureinpicture", () => setTimeout(() => {
+    if (player.closing || !player.el) { player.closing = false; return; }
+    setMini(false);
+    if (!document.hidden) v.play().catch(() => {});
+  }, 300));
   ["waiting", "playing", "canplay"].forEach((ev) => v.addEventListener(ev, () => document.getElementById("spin")?.classList.toggle("hidden", ev !== "waiting")));
   el.addEventListener("click", (e) => {
     const main = el.querySelector("video.main");
@@ -1157,9 +1164,32 @@ async function miniPlayer() {
     if (v.requestPictureInPicture) await v.requestPictureInPicture();
     else v.webkitSetPresentationMode("picture-in-picture");
     v.muted = false;
-    player.controls = false;
-    player.drawControls();
+    setMini(true);
   } catch { toast("This browser can't show a mini player"); }
+}
+// While the mini player floats, the full-screen player steps aside: the guide or lists behind it are
+// usable (pick a channel and the mini player switches to it), with a bar to open or close it.
+// A web app can't press Home for you: swipe home or switch apps and the mini player stays on top.
+function setMini(on) {
+  player.mini = on;
+  player.el?.classList.toggle("pip", on);
+  document.getElementById("miniBar")?.remove();
+  if (!on || !player.el) return;
+  player.controls = false;
+  player.drawControls();
+  const bar = document.createElement("div");
+  bar.id = "miniBar";
+  bar.className = "mini-bar";
+  bar.innerHTML = `<span class="mb-ic">⇲</span><div class="grow"><b>${esc(S.playing?.name || "")}</b><div class="small dim">Mini player · keeps playing over other apps</div></div>
+    <button class="btn small-btn" data-mb="open">Full screen</button><button class="icon-btn" data-mb="close" aria-label="Close the mini player">✕</button>`;
+  bar.onclick = (e) => {
+    const k = e.target.closest("[data-mb]")?.dataset.mb;
+    if (!k) return;
+    if (k === "close") player.closing = true;
+    document.exitPictureInPicture?.().catch(() => {});
+    if (k === "close") { setMini(false); back(); }
+  };
+  document.body.appendChild(bar);
 }
 // What's playing, for the mini player, the lock screen and Bluetooth: ⏮ ⏭ change channel.
 function mediaInfo(c) {
@@ -1182,6 +1212,7 @@ player.tune = function (c) {
   document.getElementById("spin").classList.remove("hidden");
   attach(v, c);
   mediaInfo(c);
+  if (player.mini) setMini(true); // the bar shows the new channel
   loadEpg(c.id).then(() => { player.drawControls(); if (S.playing === c) mediaInfo(c); });
   player.drawControls();
 };
@@ -1477,6 +1508,7 @@ player.swap = function () {
 };
 function stopPlayer() {
   if (!player.el) return;
+  setMini(false);
   if (document.pictureInPictureElement) document.exitPictureInPicture().catch(() => {});
   player.el.querySelectorAll("video").forEach(detach);
   player.el.remove();
@@ -2403,7 +2435,7 @@ addEventListener("pointerdown", () => { usingKeys = false; navX = null; document
 function navScope() {
   const modal = topModal();
   if (modal) return modal;
-  if (player.el && !player.picking) return player.el;
+  if (player.el && !player.picking && !player.mini) return player.el;
   if (document.querySelector(".drawer")) return document.querySelector(".drawer");
   return $app;
 }
@@ -2507,7 +2539,7 @@ document.addEventListener("keydown", (e) => {
     return back();
   }
   // The player: ▲ ▼ change channel while the buttons are hidden; OK or ◀ ▶ shows them.
-  if (player.el && !player.picking && !document.querySelector(".dim-back")) {
+  if (player.el && !player.picking && !player.mini && !document.querySelector(".dim-back")) {
     const tvKeys = { ChannelUp: "up", PageUp: "up", ChannelDown: "down", PageDown: "down", MediaLast: "last", Backspace: "last", f: "full", g: "guide", m: "multi" };
     if (tvKeys[k]) { e.preventDefault(); return player.key(tvKeys[k]); }
     if (!player.controls) {

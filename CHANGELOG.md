@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 4.8 · 2026-11-30
+- Mini player: no more black screen behind it. Envision goes back to your guide or list so you can keep browsing, and picking a channel switches the mini player
+- A bar at the bottom opens the mini player full screen again or closes it
+
 ## 4.7 · 2026-11-30
 - Mini player (⇲ next to picture format): the channel keeps playing in a small window over your other apps
 - Phone lock screen, mini player and Bluetooth show what's on; ⏮ ⏭ change channel
