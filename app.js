@@ -727,7 +727,7 @@ function onListClick(e) {
 // Reminders for guide shows (not games).
 const progReminders = () => reminders.list.filter((r) => r.chan);
 const reminders = {
-  list: ls.get("reminders", []).filter((r) => r.start > now() - 10 * 60e3),
+  list: ls.get("reminders", []).filter((r) => (r.snooze || r.start) > now() - 10 * 60e3),
   key: (c, p) => `${c.id}:${p.start}`,
   has(c, p) { return reminders.list.some((r) => r.k === reminders.key(c, p)); },
   hasGame(g) { return reminders.list.some((r) => r.k === "game:" + g.id); },
@@ -762,22 +762,29 @@ const reminders = {
   early: (r) => (r.game && isMine(r.game) ? 2 * 60e3 : 0),
   check() {
     // Game reminders belong to Sports mode: with it off they don't go off.
-    const due = reminders.list.filter((r) => r.start - reminders.early(r) <= now() + 5e3 && r.start > now() - 10 * 60e3 && (S.sportsOn || !r.game));
+    // A snoozed reminder goes off again at its snooze time.
+    const due = reminders.list.filter((r) => (r.snooze || r.start - reminders.early(r)) <= now() + 5e3 && (r.snooze || r.start) > now() - 10 * 60e3 && (S.sportsOn || !r.game));
     if (!due.length) return;
     reminders.list = reminders.list.filter((r) => !due.includes(r));
     reminders.save();
     const r = due[due.length - 1];
-    if (r.game) return reminders.countdown(r.title, reminders.early(r) ? "Starts in 2 minutes. Switching to the best channel" : "Starting now. Switching to the best channel", () => watchGame(r.game));
+    if (r.game) return reminders.countdown(r, r.start > now() + 30e3 ? `Starts at ${fmtTime(r.start)}. Switching to the best channel` : "Starting now. Switching to the best channel", () => watchGame(r.game));
     const c = [...(S.all || []), ...[...S.byCat.values()].flat()].find((x) => x.id === r.chan.id) || r.chan;
     const list = S.byCat.get(c.cat) || [c]; // so Ch + / Ch − work after switching
     if (S.playing?.id === c.id && player.el) return toast(`🔔 ${r.title} is starting`);
-    reminders.countdown(r.title, `Starting now on ${esc(c.name)}. Switching`, () => play(c, list));
+    reminders.countdown(r, `Starting now on ${esc(c.name)}. Switching`, () => play(c, list));
   },
-  // "Switching in 10…" with Stay here / Watch now.
-  countdown(title, what, go) {
+  // "Switching in 10…" with Snooze 5 min / Stay here / Watch now.
+  countdown(r, what, go) {
     let n = 10;
-    const d = dialog(`<h3>🔔 ${esc(title)}</h3><div class="dim">${what} in <b id="remN">${n}</b>…</div>`,
-      [["Stay here", () => clearInterval(t)], ["▶ Watch now", () => { clearInterval(t); go(); }, true]]);
+    const snooze = () => {
+      clearInterval(t);
+      reminders.list.push({ ...r, snooze: now() + 5 * 60e3 });
+      reminders.save();
+      toast(`💤 Snoozed: reminding you again at ${fmtTime(now() + 5 * 60e3)}`);
+    };
+    const d = dialog(`<h3>🔔 ${esc(r.title)}</h3><div class="dim">${what} in <b id="remN">${n}</b>…</div><div class="small dim" style="margin-top:.4rem">Snooze: remind me again in 5 minutes.</div>`,
+      [["💤 Snooze", snooze], ["Stay here", () => clearInterval(t)], ["▶ Watch", () => { clearInterval(t); go(); }, true]]);
     const t = setInterval(() => {
       if (!d.isConnected) return clearInterval(t);
       d.querySelector("#remN").textContent = --n;
@@ -1611,6 +1618,7 @@ function renderSettings(section, focusSel) {
       ${row("Sports mode", "Live games and scores, your sports above the groups, scores in the guide, odds, game reminders and pinned scores. Off hides all of it.", sw(S.sportsOn, "sports"))}
       ${S.sportsOn ? `
       ${row("Your sports", esc(pickedLeagues().map((l) => l[1]).join(", ") || "None"), `<button class="btn small-btn" data-set="leagues">Edit</button>`)}
+      ${row("Auto reminders for My teams", "A reminder 2 minutes before each of your teams' games, switching to the best channel.", sw(ls.get("autoRemOn", true), "autorem"))}
       ${row("★ My teams", S.myTeams.length ? esc(S.myTeams.map((t) => t.name).join(", ")) : "None yet. Pick the teams you follow.", `<button class="btn small-btn" data-set="teams">Edit</button>`)}
       ${ls.get("pinPos", null) ? row("Pinned score", "You moved it. Put it back in its usual place.", `<button class="btn small-btn" data-set="pinpos">Reset</button>`) : ""}` : ""}</div>
     <div class="section-label" id="s-community">Community</div><div class="card">
@@ -1641,6 +1649,20 @@ function renderSettings(section, focusSel) {
     const bf = t("buf");
     if (bf) { setPref("buffer", bf); return again("playback", `[data-buf="${bf}"]`); }
     const k = t("set");
+    if (k === "autorem") {
+      const on = !ls.get("autoRemOn", true);
+      ls.set("autoRemOn", on);
+      if (on) { ls.del("autoRem"); autoRemind(scores.games); } // set them for games already listed
+      else {
+        // Off: remove the reminders Envision set by itself (yours stay).
+        const auto = new Set(ls.get("autoRem", []));
+        const before = reminders.list.length;
+        reminders.list = reminders.list.filter((r) => !(r.game && auto.has(r.game.id)));
+        reminders.save();
+        toast(`Auto reminders off${before > reminders.list.length ? `: removed ${plural(before - reminders.list.length, "reminder")}` : ""}`);
+      }
+      return again("sports", "[data-set=autorem]");
+    }
     if (k === "full") {
       const on = !ls.get("fullscreen", false);
       ls.set("fullscreen", on);
@@ -1729,7 +1751,7 @@ const KEEPS = [
   ["groups", "Groups shown and their order", ["hiddenGroups", "groupOrder"]],
   ["favs", "Favourite channels", ["favs"]],
   ["sports", "Your sports", ["leagues", "sportsOn"]],
-  ["teams", "Favourite teams", ["myTeams", "autoRem"]],
+  ["teams", "Favourite teams", ["myTeams", "autoRem", "autoRemOn"]],
   ["recents", "Recent channels", ["recents", "lastGroup"]],
   ["size", "Text size", ["size"]],
   ["pin", "Adult PIN", ["adultPin"]],
@@ -2000,6 +2022,7 @@ function pickTeams(onDone, first) {
 }
 // Reminders for my teams' upcoming games, once each (if you remove one, it stays removed).
 function autoRemind(games) {
+  if (!ls.get("autoRemOn", true)) return; // turned off in Settings → Sports
   const done = new Set(ls.get("autoRem", []));
   // Your own reminders win: a team game that clashes with one is left alone (no prompt).
   const fresh = games.filter((g) => g.state === "pre" && !g.tbd && !hiddenGames.has(g) && g.start > now() && isMine(g) && !done.has(g.id));

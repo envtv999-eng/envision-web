@@ -1,4 +1,5 @@
 [
+  {"v": "5.1", "date": "2026-11-30", "items": ["Reminders: 💤 Snooze reminds you again in 5 minutes", "Settings → Sports: turn off auto reminders for My teams (your own reminders stay)"]},
   {"v": "5.0", "date": "2026-11-30", "items": ["Games of teams you follow: the reminder comes 2 minutes before the start, then switches to the best channel"]},
   {"v": "4.9", "date": "2026-11-30", "items": ["Swipes that start at the top or bottom edge are left to your phone, so you can pull down the status bar or swipe up for Home without changing channel"]},
   {"v": "4.8", "date": "2026-11-30", "items": ["Mini player: no more black screen behind it. Envision goes back to your guide or list so you can keep browsing, and picking a channel switches the mini player", "A bar at the bottom opens the mini player full screen again or closes it"]},
