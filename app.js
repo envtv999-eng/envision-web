@@ -253,6 +253,7 @@ function push(screen) {
   history.pushState({ depth: S.stack.length }, "");
   render();
 }
+const openSports = () => push({ type: "sports", tab: "all" }); // Sports opens on All games
 function back() { if (S.stack.length) history.back(); }
 window.addEventListener("popstate", (e) => {
   if (skipPop) {
@@ -374,7 +375,7 @@ const STARTS = [["guide", "Guide"], ["sports", "Sports"], ["favs", "Favourites"]
 const startScreen = () => (S.start === "sports" && !S.sportsOn ? "guide" : S.start || (S.sportsOn ? "sports" : "guide"));
 function openStart() {
   const st = startScreen();
-  if (st === "sports") return push({ type: "sports", tab: "all" });
+  if (st === "sports") return openSports();
   if (st === "guide") return; // the home screen: the guide (sideways) or the groups
   if (st === "favs") {
     if (home.guideMode()) { guide.cat = FAV; return render(); }
@@ -468,7 +469,7 @@ async function firstLaunch(keep = {}) {
   // 4. Which groups to show
   if (S.cats.length > 1 && !kept.groups) await new Promise((r) => pickGroups(r, true));
   // 5. Sports mode, your sports, then your teams
-  const teamsThenSports = () => (kept.teams ? push({ type: "sports", tab: "all" }) : pickTeams(() => push({ type: "sports", tab: "all" }), true));
+  const teamsThenSports = () => (kept.teams ? openSports() : pickTeams(openSports, true));
   if (kept.sports) {
     ls.set("setup2", true);
     render();
@@ -561,7 +562,7 @@ function groupRows() {
   return rows;
 }
 function openGroup(id) {
-  if (id === SPORTS) return push({ type: "sports", tab: "all" });
+  if (id === SPORTS) return openSports();
   openCat(id, () => push({ type: "channels", cat: id }));
 }
 
@@ -936,7 +937,7 @@ const guide = {
     if (g) {
       const id = g.dataset.g;
       home.drawer = false;
-      if (id === SPORTS) return push({ type: "sports", tab: "all" });
+      if (id === SPORTS) return openSports();
       return openCat(id, () => { guide.cat = id; guide.render(); setTimeout(focusFirst, 300); });
     }
     const a = t.closest("[data-a]")?.dataset.a;
@@ -1172,22 +1173,34 @@ function swipeHint(el) {
   el.appendChild(h);
   anyTapCloses(h, () => h.remove());
 }
-// Boxes that any tap or key closes (the swipe tips, the Stats peek), wherever the tap lands.
-// A tap, not a scroll: moving a finger to scroll leaves it open. The closing tap does nothing else.
-function anyTapCloses(el, close) {
+// Boxes that any tap closes (the swipe tips, game Stats), wherever the tap lands. A tap, not a
+// scroll: moving a finger to scroll leaves it open. The closing tap presses nothing underneath.
+// keep: its own buttons, which still work. Keys: OK/Enter or Back close it, arrows move as usual.
+// A dialog opened on top (like a reminder clash) gets its taps and keys as normal.
+function anyTapCloses(el, close, keep) {
   let p0 = null;
-  const on = (add) => [["pointerdown", down], ["pointerup", up], ["keydown", done]].forEach(([t, f]) => (add ? addEventListener : removeEventListener)(t, f, true));
+  const on = (add) => [["pointerdown", down], ["pointerup", up], ["keydown", key]].forEach(([t, f]) => (add ? addEventListener : removeEventListener)(t, f, true));
   const eat = (e) => { e.preventDefault(); e.stopPropagation(); };
+  const mine = (t) => { const m = t?.closest?.(".dim-back") || topModal(); return !m || m === el; };
   function done(e) {
-    on(false);
-    if (!el.isConnected) return; // it closed another way first: this tap or key is a normal one
     eat(e);
     addEventListener("click", eat, true); // the click that follows the tap
     setTimeout(() => removeEventListener("click", eat, true), 400);
+    on(false);
     close();
   }
-  function down(e) { p0 = { x: e.clientX, y: e.clientY }; }
-  function up(e) { if (p0 && Math.hypot(e.clientX - p0.x, e.clientY - p0.y) < 20) done(e); p0 = null; }
+  const gone = () => (el.isConnected ? false : (on(false), true)); // it closed another way: back to normal
+  function down(e) { p0 = gone() ? null : { x: e.clientX, y: e.clientY }; }
+  function up(e) {
+    const tap = p0 && Math.hypot(e.clientX - p0.x, e.clientY - p0.y) < 20;
+    p0 = null;
+    if (tap && !gone() && mine(e.target) && !(keep && e.target.closest?.(keep))) done(e);
+  }
+  function key(e) {
+    if (gone() || !mine(document.activeElement)) return;
+    if (/^Arrow|^Tab$/.test(e.key) || ((e.key === "Enter" || e.key === " ") && keep && document.activeElement?.closest?.(keep))) return;
+    done(e);
+  }
   setTimeout(() => on(true), 250); // not the tap that opened it
 }
 // ---- Mini player: the channel keeps playing in a small window over other apps (Picture-in-Picture).
@@ -1953,10 +1966,9 @@ function playoffSeries(x) {
   if (!s) return null;
   return { summary: s.summary || "", best: s.totalCompetitions || 0, done: !!s.completed, wins: Object.fromEntries((s.competitors || []).map((c) => [String(c.id), c.wins || 0])) };
 }
-// "OKC leads 3-2" (ESPN says "OKC leads series 3-2").
-const seriesScore = (ser) => (ser?.summary || "").replace(/ series/i, "");
-// The series score, unless the round's own text already says it (no "Game 3 · OKC leads 2-1 · OKC leads 2-1").
-const seriesExtra = (round, ser) => { const t = seriesScore(ser); return t && !(round || "").toLowerCase().replace(/ series/g, "").includes(t.toLowerCase()) ? t : ""; };
+// The series score, "OKC leads 3-2" (ESPN says "OKC leads series 3-2"), unless the round's own text
+// already says it (no "Game 3 · OKC leads 2-1 · OKC leads 2-1").
+const seriesExtra = (round, ser) => { const t = (ser?.summary || "").replace(/ series/i, ""); return t && !(round || "").toLowerCase().replace(/ series/g, "").includes(t.toLowerCase()) ? t : ""; };
 // Today's games in your sports. Screens that refresh (Sports, the guide, the pinned score) share one
 // request at a time, and at most one every 15 seconds.
 const scores = { at: 0, games: [], p: null };
@@ -2200,8 +2212,8 @@ function oddsHtml(p, live) {
       ${p.total ? `<tr><td>Total</td><td>${esc(pick(p.total.over).line ?? "–")} ${esc(pick(p.total.over).odds ?? "")}</td><td>${esc(pick(p.total.under).line ?? "–")} ${esc(pick(p.total.under).odds ?? "")}</td><td class="dim">${esc(p.total.over?.open?.line ?? "")}</td></tr>` : ""}
     </table>${p.details ? `<div class="small dim">${esc(p.details)}${p.overUnder != null ? ` · O/U ${esc(p.overUnder)}` : ""}</div>` : ""}`;
 }
-// peek: opened from the pinned score; a quick look that any tap closes.
-async function gameDetails(g, peek) {
+// A game's Stats: its buttons work, a tap anywhere else closes it.
+async function gameDetails(g) {
   const d = sheet(`<div id="gd"><h3>${esc(gameTitle(g))}</h3><div class="empty">Loading…</div></div>`, (k, close) => {
     if (k === "watch") { close(); return watchGame(g); }
     if (k === "remind") { reminders.toggleGame(g, draw); return; }
@@ -2209,7 +2221,8 @@ async function gameDetails(g, peek) {
     if (k.startsWith("follow:")) { toggleTeam(g.lg, k.endsWith("0") ? g.away : g.home); return draw(); }
   });
   d.querySelector(".sheet").classList.add("wide");
-  if (peek) { d.classList.add("peek"); anyTapCloses(d, () => d.remove()); }
+  d.classList.add("peek");
+  anyTapCloses(d, () => d.remove(), "[data-s]");
   let sum = null, timer = 0;
   const draw = () => {
     const box = d.querySelector("#gd");
@@ -2469,7 +2482,7 @@ const pinned = {
     el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
     el.addEventListener("click", (e) => { if (moved) { e.stopImmediatePropagation(); moved = false; } }, true);
     el.onclick = () => dialog(`<h3>${esc(gameTitle(g))}</h3><div class="dim">${esc(g.detail)}</div>`,
-      [["📊 Stats", () => gameDetails(g, true)], ["Unpin", () => pinned.stop()], ["▶ Watch", () => watchGame(g), true]]);
+      [["📊 Stats", () => gameDetails(g)], ["Unpin", () => pinned.stop()], ["▶ Watch", () => watchGame(g), true]]);
     (player.el || document.body).appendChild(el);
     if (pos) place(pos.x * innerWidth, pos.y * innerHeight);
   },
