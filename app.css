@@ -45,7 +45,10 @@ img { display: block; }
 .field { width: 100%; max-width: 26rem; display: flex; align-items: center; gap: .6rem; background: var(--surface); border-radius: 1.4rem; padding: 0 1rem; min-height: 3.2rem; border: 2px solid transparent; }
 .field:focus-within { border-color: var(--accent); }
 .field input { flex: 1; background: none; border: 0; outline: 0; min-height: 3rem; }
-.login .btn.primary { width: 100%; max-width: 26rem; }
+.login .btn.primary, .welcome .btn { width: 100%; max-width: 26rem; }
+.welcome .btn { min-height: 3.4rem; font-size: 1.1rem; }
+.welcome > .dim { text-align: center; max-width: 24rem; margin-bottom: .6rem; }
+.login .btn.link { background: none; color: var(--dim); }
 .login .spinner { width: 2.4rem; height: 2.4rem; margin: 1rem auto; border: .25rem solid var(--accent-dim); border-top-color: var(--accent); border-radius: 50%; animation: spin .9s linear infinite; }
 .error { color: #ff8a8a; text-align: center; max-width: 26rem; }
 

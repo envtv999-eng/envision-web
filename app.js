@@ -323,7 +323,26 @@ window.addEventListener("orientationchange", rotateSoon);
 screen.orientation?.addEventListener?.("change", rotateSoon);
 
 // ------------------------------------------------------------------ sign in
+// First launch on this device (never signed in): ask first whether they have an account.
+// "I need an account" opens the store (the same link as Settings → Order); "I have an account" signs in.
+function renderWelcome() {
+  $app.innerHTML = `
+  <div class="login welcome">
+    <img class="logo" src="logo_square.png" alt="Envision">
+    <h2>Welcome to Envision</h2>
+    <div class="dim">Live TV, sports and a full guide on your phone, tablet or computer.</div>
+    <button class="btn primary" id="have">I have an account</button>
+    <button class="btn" id="need">I need an account</button>
+    <div class="small dim stay-hint">Opens our store. Come back and tap "I have an account" once you have your username and password.</div>
+  </div>`;
+  document.getElementById("have").onclick = () => { ss.set("welcomed", true); renderLogin(); };
+  document.getElementById("need").onclick = () => window.open(CFG.RENEW_URL, "_blank", "noopener");
+  focusSoon($app, "#have");
+}
+
 function renderLogin(error = "") {
+  if (!error && !S.creds?.u && !ls.get("setup2", false) && !ss.get("welcomed", false)) return renderWelcome();
+  const back = !S.creds?.u && !ls.get("setup2", false); // came from the welcome screen
   $app.innerHTML = `
   <div class="login">
     <img class="logo" src="logo_square.png" alt="Envision">
@@ -336,7 +355,9 @@ function renderLogin(error = "") {
     <div class="small dim stay-hint">Untick on a shared TV or computer: you'll be signed out when the browser or app is closed.</div>
     <button class="btn primary" id="go">Sign in</button>
     <img class="banner" src="order_now.png" alt="Order now" id="order" style="max-width:360px;margin-top:1rem">
+    ${back ? `<button class="btn link" id="wback">‹ Back</button>` : ""}
   </div>`;
+  document.getElementById("wback")?.addEventListener("click", () => { ss.del("welcomed"); renderWelcome(); });
   const go = async () => {
     const u = document.getElementById("u").value.trim(), p = document.getElementById("p").value;
     if (!u || !p) return;
