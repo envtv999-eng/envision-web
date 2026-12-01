@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 5.2 · 2026-11-30
+- Reminders: ▶ Watch, Dismiss (stays on what you're watching) or 💤 Snooze sports (no game reminders for 3 hours)
+- Settings → Sports shows an active snooze, with Resume
+
 ## 5.1 · 2026-11-30
 - Reminders: 💤 Snooze reminds you again in 5 minutes
 - Settings → Sports: turn off auto reminders for My teams (your own reminders stay)
