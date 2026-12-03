@@ -1675,7 +1675,8 @@ const presence = {
     const ua = navigator.userAgent, touch = navigator.maxTouchPoints > 0;
     if (/\b(SmartTV|GoogleTV|Android TV|AFT\w*|BRAVIA|CrKey|Tizen|Web0S|webOS)\b/i.test(ua)) return "TV";
     const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && touch) ? "iOS" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
-    const kind = !touch ? "Computer" : Math.min(screen.width, screen.height) >= 600 ? "Tablet" : "Phone";
+    // Touch screens on Windows, Mac, Linux and Chromebooks are still computers.
+    const kind = !touch || /Windows|Mac|ChromeOS|Linux/.test(os) ? "Computer" : Math.min(screen.width, screen.height) >= 600 ? "Tablet" : "Phone";
     return kind + (os ? " · " + os : "");
   },
   channel() {
