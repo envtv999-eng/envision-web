@@ -2,6 +2,9 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 6.3 · 2026-12-02
+- Live preview in the guide: fixed its sound carrying on in the background after picking a channel or right after starting the app
+
 ## 6.2 · 2026-12-01
 - New welcome screen on first launch: "I have an account" goes to sign in and setup, "I need an account" opens our store
 

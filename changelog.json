@@ -1,4 +1,5 @@
 [
+  {"v": "6.3", "date": "2026-12-02", "items": ["Live preview in the guide: fixed its sound carrying on in the background after picking a channel or right after starting the app"]},
   {"v": "6.2", "date": "2026-12-01", "items": ["New welcome screen on first launch: \"I have an account\" goes to sign in and setup, \"I need an account\" opens our store"]},
   {"v": "6.1", "date": "2026-12-01", "items": ["Multiview: the Picture-in-picture layout no longer hides the player"]},
   {"v": "6.0", "date": "2026-11-30", "items": ["Player: the Cast button now has a proper cast icon, so it isn't confused with the 📺 back-to-live button"]},

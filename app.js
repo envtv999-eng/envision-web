@@ -1009,6 +1009,7 @@ const BUFFERS = {
   largest: { maxBufferLength: 90, maxMaxBufferLength: 150, liveSyncDurationCount: 4, backBufferLength: 20, maxBufferSize: 200e6 },
 };
 function freeHls(video) {
+  video._gen = (video._gen || 0) + 1; // a start still loading for this video gives up
   video._hls?.destroy();
   video._hls = null;
   video.onerror = null; // emptying it fires "error" on some browsers: that's not a channel failing
@@ -1016,6 +1017,7 @@ function freeHls(video) {
 }
 function detach(video) {
   freeHls(video);
+  video.pause();
   video.load();
 }
 // Data saver is on, or set to "on mobile data" and this device is on mobile data (or asked to save data).
@@ -1027,11 +1029,15 @@ function dataSaver() {
 async function attach(video, c) {
   if (video.classList.contains("second")) video.parentElement.querySelector(".tag").textContent = player.audio === "second" ? "2 🔊" : "2";
   freeHls(video);
+  const gen = video._gen;
   const url = streamUrl(c.id);
   // hls.js wherever the browser can feed video itself (Chrome, Edge, Firefox, Android, TVs);
   // the built-in player only where it can't (iPhone Safari).
   const mse = !!(window.MediaSource || window.ManagedMediaSource);
   if (mse) await loadHls();
+  // While the player library loaded, this video may have been stopped or closed (the guide preview
+  // when you pick a channel): starting it now would play sound from a video no one can see.
+  if (video._gen !== gen || !video.isConnected) return;
   if (mse && window.Hls && Hls.isSupported()) {
     const saver = dataSaver();
     const h = new Hls({
