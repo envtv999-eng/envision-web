@@ -379,6 +379,7 @@ async function signIn() {
   if (!ui || String(ui.auth) !== "1") throw new Error("Wrong username or password.");
   if (ui.status && ui.status !== "Active") throw new Error(`Your account is ${ui.status.toLowerCase()}. Renew it to keep watching.`);
   S.account = ui;
+  presence.start();
   login.save(S.creds, login.stay ?? ls.get("stayIn", true));
   await loadCategories();
   render();
@@ -1298,6 +1299,7 @@ player.tune = function (c) {
   document.getElementById("spin").classList.remove("hidden");
   attach(v, c);
   mediaInfo(c);
+  presence.changed();
   if (player.mini) setMini(true); // the bar shows the new channel
   loadEpg(c.id).then(() => { player.drawControls(); if (S.playing === c) mediaInfo(c); });
   player.drawControls();
@@ -1598,6 +1600,7 @@ player.swap = function () {
 };
 function stopPlayer() {
   if (!player.el) return;
+  presence.changed();
   setMini(false);
   exitMini();
   player.el.querySelectorAll("video").forEach(detach);
@@ -1661,6 +1664,41 @@ const guidePreview = {
     document.querySelector(".guide-head")?.style.removeProperty("padding-right");
   },
 };
+
+// ---- Check-ins for your usage panel (relay /hb, shown at RELAY/admin). Once a minute while signed in
+// and the app is on screen or playing: a random id for this device, the username, the channel,
+// the kind of device and the version. The relay adds the IP address and a rough location.
+const presence = {
+  timer: null, soon: null,
+  id() { let d = ls.get("devId", null); if (!d) { d = crypto.randomUUID?.() || String(Math.random()).slice(2) + now(); ls.set("devId", d); } return d; },
+  device() {
+    const ua = navigator.userAgent, touch = navigator.maxTouchPoints > 0;
+    if (/\b(SmartTV|GoogleTV|Android TV|AFT\w*|BRAVIA|CrKey|Tizen|Web0S|webOS)\b/i.test(ua)) return "TV";
+    const os = /Android/.test(ua) ? "Android" : /iPhone|iPad/.test(ua) || (/Macintosh/.test(ua) && touch) ? "iOS" : /Windows/.test(ua) ? "Windows" : /CrOS/.test(ua) ? "ChromeOS" : /Mac/.test(ua) ? "Mac" : /Linux/.test(ua) ? "Linux" : "";
+    const kind = !touch ? "Computer" : Math.min(screen.width, screen.height) >= 600 ? "Tablet" : "Phone";
+    return kind + (os ? " · " + os : "");
+  },
+  channel() {
+    if (player.el && S.playing) return S.playing.name + (S.second ? " + " + S.second.name : "") + (player.el.classList.contains("mini-out") ? " (mini player)" : "");
+    if (guidePreview.el && S.playing) return S.playing.name + " (guide preview)";
+    return "";
+  },
+  send(bye) {
+    if (!S.account || !CFG.RELAY) return;
+    const body = JSON.stringify({ d: presence.id(), u: S.creds?.u || "", ch: bye ? "" : presence.channel(), dev: presence.device(), v: CFG.VERSION });
+    const url = CFG.RELAY + (bye ? "/bye" : "/hb");
+    if (bye && navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }))) return;
+    fetch(url, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } }).catch(() => {});
+  },
+  playing: () => !!player.el && !player.el.querySelector("video.main")?.paused,
+  tick() { if (!document.hidden || presence.playing()) presence.send(); },
+  start() { clearInterval(presence.timer); presence.send(); presence.timer = setInterval(presence.tick, 60e3); },
+  stop() { presence.send(true); clearInterval(presence.timer); presence.timer = null; },
+  // A channel change shows up in the panel within a few seconds, not at the next minute.
+  changed() { clearTimeout(presence.soon); presence.soon = setTimeout(() => presence.timer && presence.send(), 3000); },
+};
+document.addEventListener("visibilitychange", () => { if (!presence.timer) return; if (!document.hidden) presence.send(); else if (!presence.playing()) presence.send(true); });
+addEventListener("pagehide", () => presence.timer && presence.send(true));
 
 // ------------------------------------------------------------------ search
 function renderSearch() {
@@ -1821,7 +1859,7 @@ function renderSettings(section, focusSel) {
       const d = sheet(`<h3>Reorder groups</h3><div class="list" id="sgroups">${orderedCats().filter((c) => (!isAdultCat(c) || S.adultPin) && !S.hidden.includes(c.category_id)).map((c) => `<div class="row" data-key="${esc(c.category_id)}"><div class="grow"><div class="title">${esc(c.category_name)}</div></div></div>`).join("")}</div>`);
       return reorderGroups(d.querySelector("#sgroups"), () => d.remove());
     }
-    if (k === "signout") return dialog(`<h3>Sign out?</h3><div class="dim">Favourites stay on this device.</div>`, [["Cancel", null], ["Sign out", () => { login.clear(); S.creds = null; S.account = null; S.stack = []; pinned.stop(); render(); }, true]]);
+    if (k === "signout") return dialog(`<h3>Sign out?</h3><div class="dim">Favourites stay on this device.</div>`, [["Cancel", null], ["Sign out", () => { presence.stop(); login.clear(); S.creds = null; S.account = null; S.stack = []; pinned.stop(); render(); }, true]]);
     if (k === "pin") {
       if (S.adultPin) return askPin(() => { setPref("adultPin", ""); S.adultOpen = false; again("adult", "[data-set=pin]"); });
       return pinDialog("Choose a 4-digit PIN", (pin) => { setPref("adultPin", pin); again("adult", "[data-set=pin]"); });
