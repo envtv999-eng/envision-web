@@ -366,3 +366,26 @@ html.keys .p-ch:focus { background: var(--accent); color: #00131f; outline: none
 .guide-pv .pv-name { position: absolute; left: 0; right: 0; bottom: 0; padding: 1rem .5rem .3rem; font-size: .75rem; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: linear-gradient(#0000, #000c); }
 .guide-pv .pv-msg { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; font-size: .8rem; color: var(--dim); padding: .5rem; }
 .ico { width: 1.25em; height: 1.25em; vertical-align: -.2em; }
+/* golf: the round, the top of the leaderboard, the scoreboard and the pinned leaderboard */
+.row .meta .gscore { color: #ff6b77; font-weight: 700; }
+.game .golf-rd { font-size: .85rem; color: var(--dim); margin: .1rem 0 .35rem; }
+.golf-top > div, .pinned.golf .pr { display: flex; align-items: center; gap: .5rem; font-size: .9rem; padding: .1rem 0; }
+.golf-top .grow { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.golf-top img, .tbl.golf img { width: 1.15rem; height: .8rem; object-fit: cover; border-radius: 2px; vertical-align: -1px; margin-right: .35rem; }
+.golf-top .pos, .pinned.golf .pos { width: 2.1rem; color: var(--dim); font-weight: 500; }
+.golf-top .thru, .pinned.golf .thru { width: 1.6rem; text-align: right; color: var(--dim); font-size: .8rem; font-weight: 500; }
+.under { color: #ff5a64; }
+.golf-wrap { overflow-x: auto; }
+.tbl.golf th, .tbl.golf td { text-align: center; white-space: nowrap; padding-left: .45rem; padding-right: .45rem; }
+.tbl.golf .pl { text-align: left; }
+.tbl.golf th.cur { color: var(--accent); }
+.pinned.golf { flex-direction: column; align-items: stretch; gap: .1rem; border-radius: 1rem; padding: .5rem .85rem; min-width: 13rem; white-space: nowrap; }
+.pinned.golf .ph { display: flex; align-items: center; gap: .5rem; font-size: .85rem; max-width: 17rem; overflow: hidden; margin-bottom: .1rem; }
+.pinned.golf .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tbl.golf .short { display: none; }
+@media (max-width: 600px) {
+  .tbl.golf { font-size: .82rem; }
+  .tbl.golf th, .tbl.golf td { padding-left: .28rem; padding-right: .28rem; }
+  .tbl.golf .full { display: none; } .tbl.golf .short { display: inline; }
+}
+.cl-img { display: block; width: 100%; max-width: 22rem; margin: .4rem auto .2rem; border-radius: .8rem; }

@@ -1,4 +1,5 @@
 [
+  {"v": "6.6", "date": "2026-12-03", "img": "whatsnew-6.6.png", "items": ["Golf: live tournaments show the round and the leader in the guide, the channel list, search and on the Sports page, where each card also lists the top 3", "Golf Stats: a full leaderboard with each player's position, score, today's score, holes played and every round", "Golf can now be pinned: the pinned score shows the top 5 of the leaderboard", "Channel list: a game that's on now shows its live score, like in the guide"]},
   {"v": "6.3", "date": "2026-12-02", "items": ["Live preview in the guide: fixed its sound carrying on in the background after picking a channel or right after starting the app"]},
   {"v": "6.2", "date": "2026-12-01", "items": ["New welcome screen on first launch: \"I have an account\" goes to sign in and setup, \"I need an account\" opens our store"]},
   {"v": "6.1", "date": "2026-12-01", "items": ["Multiview: the Picture-in-picture layout no longer hides the player"]},

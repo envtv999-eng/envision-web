@@ -2,6 +2,14 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 6.6 · 2026-12-03
+- Golf: live tournaments show the round and the leader in the guide, the channel list, search and on the Sports page, where each card also lists the top 3
+- Golf Stats: a full leaderboard with each player's position, score, today's score, holes played and every round
+- Golf can now be pinned: the pinned score shows the top 5 of the leaderboard
+- Channel list: a game that's on now shows its live score, like in the guide
+
+![What's new in 6.6](whatsnew-6.6.png)
+
 ## 6.3 · 2026-12-02
 - Live preview in the guide: fixed its sound carrying on in the background after picking a channel or right after starting the app
 

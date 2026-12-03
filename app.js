@@ -730,16 +730,26 @@ async function renderChannels(catId) {
   box.innerHTML = list.map((c, i) => channelRow(c, i)).join("");
   box._list = list;
   observeRows(box);
+  if (S.sportsOn && now() - scores.at > 60e3) loadScores().catch(() => {});
   pinned.draw();
 }
 function channelRow(c, i) {
-  const nn = nowNext(c.id);
+  const nn = nowNext(c.id), sc = nn.now ? scoreFor(c, nn.now) : "";
   return `<div class="row" data-i="${i}" data-id="${c.id}">${logoBox(c.logo, c.name)}
     <div class="grow"><div class="title">${esc(c.name)}</div>
-      <div class="meta now ${nn.now ? "on" : ""}">${esc(nn.now ? nn.now.title : bareName(c))}</div>
+      <div class="meta now ${nn.now ? "on" : ""}">${sc ? `<span class="gscore">${esc(sc)}</span> ` : ""}${esc(nn.now ? nn.now.title : bareName(c))}</div>
       <div class="progress"><i style="width:${pct(nn.now)}%"></i></div>
       <div class="meta next">${nn.next ? `Next ${fmtTime(nn.next.start)} · ${esc(nn.next.title)}` : ""}</div></div>
     <button class="star ${isFav(c.id) ? "on" : ""}" data-star="${i}" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button></div>`;
+}
+// New scores: the channel list's rows that show a game get the fresh score.
+function listScores() {
+  const box = document.getElementById("chs");
+  if (!box?._list) return;
+  box.querySelectorAll(".row[data-i]").forEach((r) => {
+    const i = +r.dataset.i, c = box._list[i], nn = c && nowNext(c.id);
+    if (nn?.now && (scoreFor(c, nn.now) || r.querySelector(".gscore"))) r.outerHTML = channelRow(c, i);
+  });
 }
 function observeRows(box) {
   whenSeen(box.querySelectorAll(".row"), (r) => {
@@ -862,8 +872,14 @@ function scoreFor(c, p) {
   const text = `${p.title} ${c.name}`.toLowerCase();
   const has = (t) => [t.name, t.full].some((n) => n && n.length > 2 && new RegExp(`\\b${reEsc(n.toLowerCase())}\\b`).test(text));
   const g = scores.games.find((x) => x.state === "in" && !x.event && has(x.away) && has(x.home));
-  return g ? `${g.away.abbr} ${g.away.score}–${g.home.score} ${g.home.abbr} · ${g.detail}` : "";
+  if (g) return `${g.away.abbr} ${g.away.score}–${g.home.score} ${g.home.abbr} · ${g.detail}`;
+  // Golf: a golf show that names the tournament (or the PGA Tour) gets the round and the leader.
+  if (!/\b(golf|pga)\b/.test(text)) return "";
+  const lead = (x) => x.golf && x.state === "in" && (/pga tour/.test(text) || x.event.toLowerCase().split(/\s+/).some((w) => w.length > 3 && !GOLF_WORDS.has(w) && new RegExp(`\\b${reEsc(w)}\\b`).test(text)));
+  const gg = scores.games.find(lead);
+  return gg ? `⛳ ${golfLine(gg, true)}` : "";
 }
+const GOLF_WORDS = new Set(["the", "championship", "classic", "open", "tournament", "invitational", "presented", "golf", "tour", "challenge", "cup"]);
 const guide = {
   forced: false,
   start: 0,
@@ -1742,7 +1758,7 @@ function renderSearch() {
         const games = (await loadScores().catch(() => [])).filter((g) => hit(g.event || `${g.away.full} ${g.away.name} ${g.home.full} ${g.home.name} ${g.lgName}`));
         if (q.value.trim().toLowerCase() !== text || !games.length) return;
         searchGames = games;
-        res.insertAdjacentHTML("afterbegin", `<div class="section-label">Games</div><div class="list">${games.slice(0, 8).map((g, i) => `<div class="row" data-sg="${i}"><div class="badge">${g.icon}</div><div class="grow"><div class="title">${esc(gameTitle(g))}</div><div class="meta">${g.state === "in" ? `<span class="pill">LIVE</span>${esc(g.detail)}` : g.state === "pre" ? whenText(g) : esc(g.detail)} · ${esc(g.lgName)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>`);
+        res.insertAdjacentHTML("afterbegin", `<div class="section-label">Games</div><div class="list">${games.slice(0, 8).map((g, i) => `<div class="row" data-sg="${i}"><div class="badge">${g.icon}</div><div class="grow"><div class="title">${esc(gameTitle(g))}</div><div class="meta">${g.state === "in" ? `<span class="pill">LIVE</span>${esc(g.golf ? golfLine(g) : g.detail)}` : g.state === "pre" ? whenText(g) : esc(g.golf ? golfLine(g) : g.detail)} · ${esc(g.lgName)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>`);
       }
     }, 250);
   };
@@ -2086,12 +2102,53 @@ function parseGame(ev, lg) {
     tv: (comp.broadcasts || []).flatMap((b) => b.names || []).join(", "),
     odds: o ? { book: o.provider?.name || "", line: o.details || "", ou: o.overUnder ?? "" } : null };
   const two = comp.competitors?.length === 2 && comp.competitors.every((c) => c.homeAway);
-  if (!two) return { ...base, event: ev.shortName || ev.name || lg[1], words: [lg[1], ...(ev.name || "").split(/\s+/).filter((w) => w.length > 4)].slice(0, 4) };
+  if (!two) return { ...base, event: ev.shortName || ev.name || lg[1], words: [lg[1], ...(ev.name || "").split(/\s+/).filter((w) => w.length > 4)].slice(0, 4),
+    golf: lg[2].startsWith("golf/") ? parseGolf(ev, comp, st) : null };
   const side = (h) => {
     const t = comp.competitors.find((c) => c.homeAway === h) || {};
     return { id: t.team?.id, name: t.team?.shortDisplayName || t.team?.displayName || "", full: t.team?.displayName || "", abbr: t.team?.abbreviation || "", logo: t.team?.logo || "", score: t.score ?? "", rec: t.records?.[0]?.summary || "" };
   };
   return { ...base, away: side("away"), home: side("home") };
+}
+// ---- Golf: the round and the leaderboard, from the scoreboard itself (ESPN has no golf game summary).
+const toPar = (s) => (s === "E" ? 0 : /^[+-]?\d+$/.test(String(s)) ? +s : null);
+function parseGolf(ev, comp, st) {
+  const field = (comp.competitors || []).map((c) => {
+    const ls = (c.linescores || []).filter((l) => l.period);
+    const played = ls.filter((l) => l.value != null || l.linescores?.length);
+    const cur = played[played.length - 1];
+    return { id: c.id, order: c.order ?? 999, name: c.athlete?.displayName || "", short: c.athlete?.shortName || c.athlete?.displayName || "", flag: c.athlete?.flag?.href || "",
+      score: c.score ?? "", par: toPar(c.score), rd: cur?.period || 0, holes: cur?.linescores?.length || 0, today: cur?.displayValue ?? "",
+      rounds: ls.map((l) => (l.value != null && (!l.linescores || l.linescores.length >= 18) ? String(l.value) : "")) };
+  }).sort((a, b) => a.order - b.order);
+  const round = (comp.status || ev.status || {}).period || Math.max(0, ...field.map((p) => p.rd));
+  const total = Math.max(4, ...field.map((p) => p.rounds.length));
+  // Positions with ties (T3), from the score to par; players without one (cut, withdrawn) have none.
+  for (const p of field) {
+    if (p.par == null) { p.pos = ""; continue; }
+    const better = field.filter((x) => x.par != null && x.par < p.par).length, same = field.filter((x) => x.par === p.par).length;
+    p.pos = (same > 1 ? "T" : "") + (better + 1);
+    // Not started this round yet: no "today" and no holes.
+    if (round > p.rd) { p.today = ""; p.holes = -1; }
+  }
+  return { round, total, field, done: st.state === "post" };
+}
+const thruText = (p) => (p.holes < 0 || !p.holes ? "–" : p.holes >= 18 ? "F" : String(p.holes));
+// "S. Scheffler -9", "S. Scheffler, R. McIlroy -9" or "3 tied at -9"
+function golfLeader(gf) {
+  const best = Math.min(...gf.field.filter((p) => p.par != null).map((p) => p.par));
+  const top = gf.field.filter((p) => p.par === best);
+  if (!top.length) return "";
+  return top.length === 1 ? `${top[0].short} ${top[0].score}` : top.length === 2 ? `${top[0].short}, ${top[1].short} ${top[0].score}` : `${top.length} tied at ${top[0].score}`;
+}
+// One line for a golf event: "Round 2 of 4 · Leader: S. Scheffler -9" (short: "R2 · S. Scheffler -9")
+function golfLine(g, short) {
+  const gf = g.golf; if (!gf) return "";
+  const lead = golfLeader(gf);
+  if (g.state === "post") return lead ? `${short ? "Final" : "Final"} · ${gf.field.filter((p) => p.pos === "1").length > 1 ? "Leaders" : "Winner"}: ${lead}` : "Final";
+  const rd = gf.round || 1;
+  if (g.state === "pre") return short ? `R${rd}` : `Round ${rd} of ${gf.total}`;
+  return short ? `R${rd}${lead ? ` · ${lead}` : ""}` : `Round ${rd} of ${gf.total}${lead ? ` · Leader: ${lead}` : ""}`;
 }
 // ESPN "series" (an object on the scoreboard, a list in a game summary) → the playoff series, if any.
 function playoffSeries(x) {
@@ -2115,6 +2172,7 @@ function loadScores(force) {
       scores.games = out.flat().filter((g) => g.state === "in" || (g.state === "pre" ? g.start < now() + 7 * 864e5 : g.start > now() - 15 * 36e5));
       scores.at = now();
       if (S.myTeams.length) autoRemind(scores.games);
+      listScores();
       return scores.games;
     }).finally(() => { scores.p = null; });
   return scores.p;
@@ -2357,7 +2415,22 @@ async function gameDetails(g) {
   d.classList.add("peek");
   anyTapCloses(d, () => d.remove(), "[data-s]");
   let sum = null, timer = 0;
-  const draw = () => {
+  const draw = () => (g.golf ? drawGolf() : drawTeams());
+  // Golf: the scoreboard, from the scores already loaded (refreshed every 30 seconds while live).
+  const drawGolf = () => {
+    const box = d.querySelector("#gd");
+    if (!box) return;
+    const gf = g.golf, live = g.state === "in", rds = Array.from({ length: gf.total }, (_, i) => i + 1);
+    box.innerHTML = `<h3>${esc(g.event)}</h3>
+      <div class="dim small">${live ? '<span class="pill">LIVE</span>' : ""}${g.state === "pre" ? `${esc(golfLine(g))} · ${whenText(g)}` : esc(golfLine(g))}${g.tv ? ` · 📺 ${esc(g.tv)}` : ""}</div>
+      <div class="game-btns">${g.state === "pre" ? `<button class="btn" data-s="remind">${reminders.hasGame(g) ? "🔔 Reminder set" : "🔔 Remind me"}</button>` : ""}<button class="btn primary" data-s="watch">▶ Watch</button>${canPin(g) && live ? `<button class="btn" data-s="pin" data-pinid="${esc(g.id)}">${pinLabel(g)}</button>` : ""}</div>
+      <div class="section-label">${g.state === "post" ? "Final leaderboard" : g.state === "pre" ? "Field" : "Leaderboard"}</div>
+      ${gf.field.length ? `<div class="golf-wrap"><table class="tbl golf"><tr><th>Pos</th><th class="pl">Player</th><th>Score</th>${g.state === "post" ? "" : "<th>Today</th><th>Thru</th>"}${rds.map((r) => `<th class="${r === gf.round && live ? "cur" : ""}">R${r}</th>`).join("")}</tr>
+        ${gf.field.map((p) => `<tr><td>${esc(p.pos || "–")}</td><td class="pl">${p.flag ? `<img src="${esc(p.flag)}" alt="" loading="lazy">` : ""}<span class="full">${esc(p.name)}</span><span class="short">${esc(p.short)}</span></td><td><b class="${p.par < 0 ? "under" : ""}">${esc(p.score || "–")}</b></td>${g.state === "post" ? "" : `<td>${esc(p.today || "–")}</td><td>${esc(thruText(p))}</td>`}${rds.map((r) => `<td>${esc(p.rounds[r - 1] || "")}</td>`).join("")}</tr>`).join("")}</table></div>` : `<div class="empty">The field isn't out yet.</div>`}`;
+    clearTimeout(timer);
+    if (live) timer = setTimeout(load, 30e3);
+  };
+  const drawTeams = () => {
     const box = d.querySelector("#gd");
     if (!box) return;
     if (!sum) { box.innerHTML = `<h3>${esc(gameTitle(g))}</h3><div class="empty">Details aren't available for this one.</div>`; return; }
@@ -2413,19 +2486,26 @@ async function gameDetails(g) {
   };
   const load = async () => {
     if (!d.isConnected) return;
+    if (g.golf) { const x = (await loadScores(true).catch(() => [])).find((y) => y.id === g.id); if (x) g = x; return draw(); }
     try { sum = await gameSummary(g); } catch { /* keeps what it had */ }
     draw();
   };
-  if (!leagueOf(g)) return draw();
-  load();
+  if (g.golf || !leagueOf(g)) draw();
+  if (leagueOf(g)) load();
+}
+// A golf card: the tournament, its round and the top of the leaderboard.
+function golfCard(g) {
+  const gf = g.golf, top = gf.field.filter((p) => p.pos).slice(0, 3);
+  return `<div class="tm"><div class="n" style="font-size:1.05rem">${esc(g.event)}</div></div><div class="golf-rd">⛳ ${esc(golfLine(g))}</div>
+    ${g.state !== "pre" && top.length ? `<div class="golf-top">${top.map((p) => `<div><span class="pos">${esc(p.pos)}</span>${p.flag ? `<img src="${esc(p.flag)}" alt="" loading="lazy">` : ""}<span class="grow">${esc(p.short)}</span><b class="${p.par < 0 ? "under" : ""}">${esc(p.score)}</b><span class="thru">${g.state === "post" ? "" : esc(thruText(p))}</span></div>`).join("")}</div>` : ""}`;
 }
 const pinLabel = (g, short) => (S.pinned?.id === g.id ? (short ? "Unpin" : "Unpin score") : (short ? "📌 Pin" : "📌 Pin score"));
-const canPin = (g) => S.sportsOn && g && !g.event && g.state !== "post";
+const canPin = (g) => S.sportsOn && g && (!g.event || !!g.golf) && g.state !== "post";
 function gameCard(g, i) {
   const live = g.state === "in";
-  const when = g.state === "pre" ? whenText(g) : esc(g.detail);
+  const when = g.state === "pre" ? whenText(g) : g.golf ? (g.state === "post" ? "Final" : "") : esc(g.detail); // golf: the round is in the card
   const head = `<div class="hd"><span>${isMine(g) ? '<span class="accent">★</span> ' : ""}${g.icon} ${esc(g.lgName.toUpperCase())}</span><span class="${live ? "st" : ""}">${live ? '<span class="pill">LIVE</span>' : ""}${when}</span><button class="g-x" data-gk="hide:${i}" aria-label="Hide this game" title="Hide this game">✕</button></div>`;
-  const body = g.event ? `<div class="tm"><div class="n" style="font-size:1.05rem">${esc(g.event)}</div></div>` : (() => {
+  const body = g.golf ? golfCard(g) : g.event ? `<div class="tm"><div class="n" style="font-size:1.05rem">${esc(g.event)}</div></div>` : (() => {
     const team = (t, o) => `<div class="tm ${g.state === "post" && +t.score < +o.score ? "lose" : ""}">${t.logo ? `<img src="${esc(t.logo)}" alt="" loading="lazy">` : ""}<div class="n">${esc(t.name)}<div class="rec">${esc(t.rec)}</div></div><div class="sc">${g.state === "pre" ? "" : esc(t.score)}</div></div>`;
     return team(g.away, g.home) + team(g.home, g.away);
   })();
@@ -2571,7 +2651,7 @@ const pinned = {
     const tick = async () => {
       if (!S.pinned || !S.sportsOn) return;
       const g = (await loadScores(true).catch(() => [])).find((x) => x.id === S.pinned.id);
-      if (!g || g.state === "post") { if (g) toast(`Final: ${g.away.abbr} ${g.away.score} – ${g.home.score} ${g.home.abbr}`); return pinned.stop(); }
+      if (!g || g.state === "post") { if (g) toast(g.golf ? `${g.event}: ${golfLine(g)}` : `Final: ${g.away.abbr} ${g.away.score} – ${g.home.score} ${g.home.abbr}`); return pinned.stop(); }
       pinned.game = g;
       pinned.draw();
     };
@@ -2590,8 +2670,10 @@ const pinned = {
     const g = pinned.game;
     if (!g || !S.sportsOn) return;
     const el = document.createElement("div");
-    el.className = "pinned";
-    el.innerHTML = `<span class="live-dot" style="margin:0"></span>${g.away.logo ? `<img src="${esc(g.away.logo)}" alt="">` : ""}${esc(g.away.abbr)} ${esc(g.away.score)} – ${esc(g.home.score)} ${esc(g.home.abbr)}${g.home.logo ? `<img src="${esc(g.home.logo)}" alt="">` : ""}<span class="clk">${esc(g.detail)}</span>`;
+    el.className = "pinned" + (g.golf ? " golf" : "");
+    // Golf: a small leaderboard (the top 5, the round and each player's holes played).
+    if (g.golf) el.innerHTML = `<div class="ph"><span class="live-dot" style="margin:0"></span>${esc(g.event)}<span class="clk">${esc(golfLine(g, true).split(" · ")[0])}</span></div>${g.golf.field.filter((p) => p.pos).slice(0, 5).map((p) => `<div class="pr"><span class="pos">${esc(p.pos)}</span><span class="nm">${esc(p.short)}</span><b class="${p.par < 0 ? "under" : ""}">${esc(p.score)}</b><span class="thru">${esc(thruText(p))}</span></div>`).join("")}`;
+    else el.innerHTML = `<span class="live-dot" style="margin:0"></span>${g.away.logo ? `<img src="${esc(g.away.logo)}" alt="">` : ""}${esc(g.away.abbr)} ${esc(g.away.score)} – ${esc(g.home.score)} ${esc(g.home.abbr)}${g.home.logo ? `<img src="${esc(g.home.logo)}" alt="">` : ""}<span class="clk">${esc(g.detail)}</span>`;
     // Drag it anywhere; the spot is remembered (as a share of the screen, so it survives rotating).
     const pos = ls.get("pinPos", null);
     const place = (x, y) => {
@@ -2614,7 +2696,7 @@ const pinned = {
     };
     el.addEventListener("pointerup", end); el.addEventListener("pointercancel", end);
     el.addEventListener("click", (e) => { if (moved) { e.stopImmediatePropagation(); moved = false; } }, true);
-    el.onclick = () => dialog(`<h3>${esc(gameTitle(g))}</h3><div class="dim">${esc(g.detail)}</div>`,
+    el.onclick = () => dialog(`<h3>${esc(gameTitle(g))}</h3><div class="dim">${esc(g.golf ? golfLine(g) : g.detail)}</div>`,
       [["📊 Stats", () => gameDetails(g)], ["Unpin", () => pinned.stop()], ["▶ Watch", () => watchGame(g), true]]);
     (player.el || document.body).appendChild(el);
     if (pos) place(pos.x * innerWidth, pos.y * innerHeight);
@@ -2781,7 +2863,7 @@ const vNum = (v) => String(v || "0").split(".").map(Number).reduce((a, n) => a *
 const changelog = {
   load: (fresh) => fetch(`changelog.json?v=${fresh ? Date.now() : CFG.VERSION}`, { cache: fresh ? "no-store" : "default" }).then((r) => r.json()).catch(() => []),
   html: (list) => list.map((e) => `<div class="cl-ver"><b>Version ${esc(e.v)}</b><span class="dim small"> · ${esc(new Date(e.date + "T12:00").toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" }))}</span></div>
-    <ul class="cl-list">${e.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`).join(""),
+    ${e.img ? `<img class="cl-img" src="${esc(e.img)}" alt="">` : ""}<ul class="cl-list">${e.items.map((i) => `<li>${esc(i)}</li>`).join("")}</ul>`).join(""),
   async show(since) {
     const all = await changelog.load(), list = since ? all.filter((e) => vNum(e.v) > vNum(since) && vNum(e.v) <= vNum(CFG.VERSION)) : all;
     if (!list.length) return since ? null : toast("Couldn't load the changelog right now");
