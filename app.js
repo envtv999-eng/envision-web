@@ -1702,7 +1702,10 @@ const presence = {
   },
   send(bye) {
     if (!S.account || !CFG.RELAY) return;
-    const body = JSON.stringify({ d: presence.id(), u: S.creds?.u || "", ch: bye ? "" : presence.channel(), dev: presence.device(), v: CFG.VERSION });
+    // The show on now (from the guide), so the panel can say what they're watching, not only the channel.
+    const pr = !bye && S.playing && (player.el || guidePreview.el) ? nowNext(S.playing.id).now : null;
+    const body = JSON.stringify({ d: presence.id(), u: S.creds?.u || "", ch: bye ? "" : presence.channel(), dev: presence.device(), v: CFG.VERSION,
+      ...(pr ? { p: String(pr.title || "").slice(0, 120), ps: pr.start, pe: pr.end } : {}) });
     const url = CFG.RELAY + (bye ? "/bye" : "/hb");
     if (bye && navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }))) return;
     fetch(url, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } }).catch(() => {});
