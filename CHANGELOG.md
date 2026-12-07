@@ -2,8 +2,11 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 7.0 · 2026-12-07
+- Minor bug fix
+
 ## 6.9 · 2026-12-07
-- Search from the live player: a 🔍 button at the bottom right of the player opens search, and Back returns you to the channel you were watching
+- Search from the live player: a 🔍 button at the bottom right of the player opens search
 - Live player: the Settings button and the full screen button are gone from the player's buttons, for a cleaner screen
 
 ## 6.6 · 2026-12-03

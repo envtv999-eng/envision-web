@@ -1109,6 +1109,9 @@ const player = {
 };
 function play(c, list) {
   if (!c) return;
+  // Picked from the search opened in the player: take the search screen away first, so Back works as normal.
+  const t = topScreen();
+  if (t?.type === "search" && t.live && !player.el) { t.live = false; const g = play.game; back(); setTimeout(() => { play.game = g; play(c, list); }, 80); return; }
   if (S.playing && S.playing.id !== c.id) S.previous = S.playing;
   S.playing = c;
   player.game = play.game || null;
