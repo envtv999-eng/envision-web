@@ -1749,6 +1749,7 @@ function renderSearch() {
       try { all = await allChannels(); } catch (e) { res.innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
       const words = text.split(/\s+/);
       const hit = (s) => { const l = s.toLowerCase(); return words.every((w) => l.includes(w)); };
+      if (LAX_RE.test(text)) await laxScan().catch(() => {}); // lacrosse: look through the sports channels' guide too
       // Channel names first, then channels whose guide (loaded so far) mentions it.
       // Whole-word matches first ("tsn" finds TSN before SportsNet), then the rest.
       const wordRe = words.map((w) => new RegExp(`(^|[^a-z0-9])${reEsc(w)}`, "i"));
@@ -1760,7 +1761,7 @@ function renderSearch() {
       show(plural(byName.length + byShow.length, "channel"), [...byName, ...byShow]);
       // Today's games in your sports whose teams or event match.
       if (S.sportsOn) {
-        const games = (await loadScores().catch(() => [])).filter((g) => hit(g.event || `${g.away.full} ${g.away.name} ${g.home.full} ${g.home.name} ${g.lgName}`));
+        const games = (await loadScores().catch(() => [])).filter((g) => hit(g.event || `${g.away.full} ${g.away.name} ${g.home.full} ${g.home.name} ${g.lgName} ${leagueOf(g)?.[2].split("/")[0] || ""}`));
         if (q.value.trim().toLowerCase() !== text || !games.length) return;
         searchGames = games;
         res.insertAdjacentHTML("afterbegin", `<div class="section-label">Games</div><div class="list">${games.slice(0, 8).map((g, i) => `<div class="row" data-sg="${i}"><div class="badge">${g.icon}</div><div class="grow"><div class="title">${esc(gameTitle(g))}</div><div class="meta">${g.state === "in" ? `<span class="pill">LIVE</span>${esc(g.golf ? golfLine(g) : g.detail)}` : g.state === "pre" ? whenText(g) : esc(g.golf ? golfLine(g) : g.detail)} · ${esc(g.lgName)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>`);
@@ -2081,9 +2082,10 @@ const LEAGUES = [ // most popular in North America first
   ["f1", "Formula 1", "racing/f1", "🏁"], ["ucl", "Champions League", "soccer/uefa.champions", "⚽", "soccer_uefa_champs_league"],
   ["laliga", "La Liga", "soccer/esp.1", "⚽", "soccer_spain_la_liga"], ["seriea", "Serie A", "soccer/ita.1", "⚽", "soccer_italy_serie_a"],
   ["bund", "Bundesliga", "soccer/ger.1", "⚽", "soccer_germany_bundesliga"],
+  ["nll", "NLL", "lacrosse/nll", "🥍"], ["pll", "PLL", "lacrosse/pll", "🥍"], ["clax", "College Lacrosse", "lacrosse/mens-college-lacrosse", "🥍"],
 ];
 // Leagues made of teams (not UFC, racing or golf), so they have teams to follow.
-const TEAM_LEAGUES = new Set(["nfl", "nba", "mlb", "nhl", "cfb", "cbb", "mls", "epl", "wnba", "ucl", "laliga", "seriea", "bund"]);
+const TEAM_LEAGUES = new Set(["nfl", "nba", "mlb", "nhl", "cfb", "cbb", "mls", "epl", "wnba", "ucl", "laliga", "seriea", "bund", "nll", "pll", "clax"]);
 const leagueById = (id) => LEAGUES.find((l) => l[0] === id);
 const leagueOf = (g) => leagueById(g.lg);
 const ESPN = "https://site.api.espn.com/apis/site/v2/sports/";
@@ -2307,7 +2309,41 @@ async function feedsFor(g) {
     if (inA && inH) both.push(c); else if (inA || inH) one.push(c);
     if (both.length + one.length > 40) break;
   }
+  if (leagueOf(g)?.[2].startsWith("lacrosse/")) return [...both, ...one, ...(await laxInGuide(g, new Set([...both, ...one].map((c) => c.id))))].slice(0, 40);
   return [...both, ...one];
+}
+// Lacrosse is often not in channel names: look in the guide of the sports channels for a show on at game time
+// that says lacrosse (or the league), the teams' shows first.
+const LAX_CH = /\b(tsn|sportsnet|espn|abc|cbs|nbc|fox|fs1|fs2|tnt|tru ?tv|peacock|paramount|secn?|acc ?n|big ten|btn|cbc|tva|rds|lacrosse|nll|pll|plus|\+)/i;
+const LAX_RE = /\blacrosse\b|\bNLL\b|\bPLL\b/i;
+// The sports channels, with their guide loaded (kept 30 minutes, like every guide).
+async function laxScan() {
+  const all = (await allChannels()).filter((c) => LAX_CH.test(c.name)).slice(0, 80);
+  await Promise.all(all.map((c) => loadEpg(c.id)));
+  return all;
+}
+// Lacrosse on now or in the next 6 hours, from the guide (also leagues ESPN doesn't cover).
+async function laxGuide() {
+  const t = now(), out = [];
+  for (const c of await laxScan()) for (const p of EPG.get(c.id)?.list || []) if (p.end > t && p.start < t + 6 * 3600e3 && LAX_RE.test(`${p.title} ${p.desc}`)) out.push({ c, p });
+  return out.sort((a, b) => a.p.start - b.p.start).slice(0, 20);
+}
+let laxRows = [];
+async function laxInGuide(g, skip) {
+  const all = (await laxScan()).filter((c) => !skip.has(c.id));
+  const lg = leagueOf(g), t = g.state === "in" ? now() : g.start + 60e3;
+  const words = (x) => [x.full, x.name].filter((w) => w && w.length > 2).map((w) => w.toLowerCase());
+  const teams = [...words(g.away), ...words(g.home)];
+  const lax = new RegExp(`\\blacrosse\\b|\\b${lg[1]}\\b`, "i");
+  const hits = [];
+  for (const c of all) {
+    const p = (EPG.get(c.id)?.list || []).find((x) => x.start <= t && x.end > t);
+    if (!p) continue;
+    const txt = `${p.title} ${p.desc}`;
+    if (!lax.test(txt)) continue;
+    hits.push({ c, team: teams.some((w) => txt.toLowerCase().includes(w)) });
+  }
+  return hits.sort((a, b) => b.team - a.team).map((h) => h.c);
 }
 async function watchGame(g) {
   toast("Finding a channel…");
@@ -2570,6 +2606,8 @@ async function renderSports(top) {
     if (a === "search") return push({ type: "search" });
     if (a === "teams") return pickTeams(() => renderSports(top));
     if (a === "unhide") { hiddenGames.showAll(); return renderSports(top); }
+    const lx = e.target.closest("[data-lax]");
+    if (lx) { const r = laxRows[+lx.dataset.lax], chs = [...new Map(laxRows.map((x) => [x.c.id, x.c])).values()]; return r && play(r.c, chs); }
     const t = e.target.closest("[data-tab]");
     if (t) { top.tab = t.dataset.tab; return renderSports(top); }
     const uf = e.target.closest("[data-unfollow]");
@@ -2599,6 +2637,11 @@ async function renderSports(top) {
     : `<div class="empty">${tab === "mine" ? (S.myTeams.length ? "No games for your teams this week." : "No teams picked yet. Pick them in ✎ Your sports.") : "No games this week in your sports."}</div>`)
     + (hid ? `<div class="hidden-note small dim">${plural(hid, "hidden game")} <button class="chip small-chip" data-a="unhide">Show again</button></div>` : "");
   fillOdds(sp);
+  if (tab === "all" && pickedLeagues().some((l) => l[2].startsWith("lacrosse/"))) laxGuide().then((rows) => {
+    if (topScreen() !== top || !rows.length || !document.getElementById("sp") || document.getElementById("laxg")) return;
+    laxRows = rows;
+    document.getElementById("sp").insertAdjacentHTML("beforeend", `<div class="section-label">🥍 Lacrosse in the guide</div><div class="list" id="laxg">${rows.map((r, i) => `<div class="row" tabindex="0" data-lax="${i}">${logoBox(r.c.logo, r.c.name)}<div class="grow"><div class="title">${esc(r.p.title)}</div><div class="meta">${r.p.start <= now() ? '<span class="pill">LIVE</span>' : ""}${esc(r.c.name)} · ${fmtTime(r.p.start)} – ${fmtTime(r.p.end)}</div></div><span style="color:var(--accent)">▶</span></div>`).join("")}</div>`);
+  }).catch(() => {});
   clearTimeout(renderSports.t);
   renderSports.t = setTimeout(() => {
     if (topScreen() !== top || top.tab === "pick") return;

@@ -2,6 +2,11 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 7.1 · 2026-12-07
+- Lacrosse: the NLL, the PLL and college lacrosse are in Sports, with live scores and teams to follow
+- Lacrosse in the guide: the Sports page lists lacrosse on now or later today from the guide, including leagues without scores
+- Watch finds lacrosse games in the guide even when the channel isn't named for the game, and searching lacrosse, NLL or PLL looks through the sports channels' guide
+
 ## 7.0 · 2026-12-07
 - Minor bug fix
 
