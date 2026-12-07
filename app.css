@@ -389,3 +389,5 @@ html.keys .p-ch:focus { background: var(--accent); color: #00131f; outline: none
   .tbl.golf .full { display: none; } .tbl.golf .short { display: inline; }
 }
 .cl-img { display: block; width: 100%; max-width: 22rem; margin: .4rem auto .2rem; border-radius: .8rem; }
+/* the player's search button sits at the right end of the bottom row */
+.p-key.p-search { margin-left: auto; }

@@ -2,6 +2,10 @@
 
 Open the app at https://envtv-web.pages.dev . The app shows these notes after each update (Settings → App → Changelog). Source: `changelog.json`.
 
+## 6.9 · 2026-12-07
+- Search from the live player: a 🔍 button at the bottom right of the player opens search, and Back returns you to the channel you were watching
+- Live player: the Settings button and the full screen button are gone from the player's buttons, for a cleaner screen
+
 ## 6.6 · 2026-12-03
 - Golf: live tournaments show the round and the leader in the guide, the channel list, search and on the Sports page, where each card also lists the top 3
 - Golf Stats: a full leaderboard with each player's position, score, today's score, holes played and every round

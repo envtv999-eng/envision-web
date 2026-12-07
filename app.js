@@ -270,7 +270,9 @@ window.addEventListener("popstate", (e) => {
   }
   if (player.picking) return player.endPick();
   const depth = e.state?.depth || 0;
+  const fromLive = S.stack.length === depth + 1 && S.stack[depth].type === "search" && S.stack[depth].live;
   while (S.stack.length > depth) if (S.stack.pop().type === "player") stopPlayer();
+  if (fromLive && !player.el) setTimeout(resumeLive, 50);
   // Back on the guide (nothing open over it): show the groups. Back again leaves the app.
   if (depth === 0 && e.state?.root) {
     if (guide.forced && !home.guideMode()) { guide.forced = false; history.pushState({ depth: 0 }, ""); }
@@ -1347,15 +1349,13 @@ player.drawControls = function () {
       ${castTV.ready || castTV.airplay || castTV.session ? `<button class="icon-btn ${castTV.session ? "on" : ""}" data-k="cast" aria-label="${castTV.session ? "Casting: tap to stop" : "Cast to TV"}" title="${castTV.session ? "Casting" : "Cast to TV"}">${CAST_ICON}</button>` : ""}
       <button class="icon-btn" data-k="format" aria-label="Picture format: ${esc(FORMATS[player.format()].name)}" title="Picture format: ${esc(FORMATS[player.format()].name)}">▣</button>
       ${MINI_OK ? `<button class="icon-btn" data-k="mini" aria-label="Mini player" title="Mini player: keep watching over other apps">⇲</button>` : ""}
-      <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button>
-      <button class="icon-btn" data-k="full" aria-label="Full screen">⛶</button></div>
+      <button class="icon-btn" data-k="fav" aria-label="Favourite">${isFav(c.id) ? "★" : "☆"}</button></div>
     <div class="p-chs"><button class="p-ch" data-k="up" aria-label="Channel up" title="Channel up">▲</button><button class="p-ch" data-k="down" aria-label="Channel down" title="Channel down">▼</button></div>
     <div class="p-bottom"><div class="p-bar"><i style="width:${pct(nn.now)}%"></i></div>
       <div class="p-keys">
         <button class="p-key" data-k="guide"><span class="ic">☷</span>Guide</button>
         <button class="p-key icon-only" data-k="last" aria-label="Last channel" title="Last channel"><span class="ic">↺</span></button>
         <button class="p-key icon-only" data-k="recents" aria-label="Recents" title="Recents"><span class="ic">🕘</span></button>
-        <button class="p-key icon-only" data-k="settings" aria-label="Settings" title="Settings"><span class="ic">⚙</span></button>
         ${canPin(player.game) ? `<button class="p-key" data-k="pin"><span class="ic">📌</span>${pinLabel(player.game).replace("📌 ", "")}</button>` : ""}
         ${multi ? `
         <button class="p-key" data-k="layout"><span class="ic">⧉</span>Layout: ${esc(LAYOUTS[player.layout]?.name || "")}</button>
@@ -1363,6 +1363,7 @@ player.drawControls = function () {
         <button class="p-key" data-k="swap"><span class="ic">⇄</span>Swap screens</button>
         <button class="p-key" data-k="multi"><span class="ic">✎</span>Change screen 2</button>
         <button class="p-key" data-k="single"><span class="ic">✕</span>Single view</button>` : `<button class="p-key" data-k="multi"><span class="ic">⧉</span>Multiview</button>`}
+        <button class="p-key icon-only p-search" data-k="search" aria-label="Search" title="Search"><span class="ic">🔍</span></button>
       </div></div>`;
   if (focusedKey) pc.querySelector(`[data-k="${focusedKey}"]`)?.focus();
   player.hideLater(usingKeys ? 9000 : 6000);
@@ -1404,7 +1405,8 @@ player.key = function (k) {
     // Guide (button or swipe right): close the player and any lists under it, open the guide on this channel's group.
     case "guide": return toGuide(S.cats.some((x) => x.category_id === S.playing?.cat) ? S.playing.cat : null);
     case "recents": return toGuide(REC);
-    case "settings": back(); setTimeout(() => push({ type: "settings", section: "playback" }), 60); return;
+    // Search: the player closes to the search screen; Back from there (without picking anything) returns to this channel.
+    case "search": back(); setTimeout(() => push({ type: "search", live: true }), 60); return;
     case "multi": return player.pickSecond();
     case "single": player.closeSecond(); break;
     case "layout": return player.layoutSheet();
