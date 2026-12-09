@@ -1707,10 +1707,20 @@ const presence = {
   },
   send(bye) {
     if (!S.account || !CFG.RELAY) return;
-    const body = JSON.stringify({ d: presence.id(), u: S.creds?.u || "", ch: bye ? "" : presence.channel(), dev: presence.device(), v: CFG.VERSION });
+    const body = JSON.stringify({ d: presence.id(), u: S.creds?.u || "", ch: bye ? "" : presence.channel(), dev: presence.device(), v: CFG.VERSION, x: +S.account.exp_date || undefined });
     const url = CFG.RELAY + (bye ? "/bye" : "/hb");
     if (bye && navigator.sendBeacon?.(url, new Blob([body], { type: "text/plain" }))) return;
-    fetch(url, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } }).catch(() => {});
+    fetch(url, { method: "POST", body, keepalive: true, headers: { "Content-Type": "text/plain" } })
+      .then((r) => (r.status === 200 && !bye ? r.json().then(presence.got) : null)).catch(() => {});
+  },
+  // The relay's reply: a stream left on too long is stopped, and messages from Envision are shown.
+  got(x) {
+    if (x?.kill && (player.el || guidePreview.el)) {
+      guidePreview.stop();
+      if (player.el) { if (topScreen()?.type === "player") back(); else stopPlayer(); }
+      dialog(`<h3>Stream stopped</h3><div class="dim">${esc(x.why || "Your stream was stopped.")}</div>`, [["OK", null, true]]);
+    }
+    for (const m of x?.msgs || []) dialog(`<h3>📣 Message from Envision</h3><div style="white-space:pre-wrap;line-height:1.45">${esc(m.text)}</div>`, [["OK", null, true]]);
   },
   playing: () => !!player.el && !player.el.querySelector("video.main")?.paused,
   tick() { if (!document.hidden || presence.playing()) presence.send(); },
